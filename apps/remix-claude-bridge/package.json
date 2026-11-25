@@ -1,0 +1,22 @@
+{
+  "name": "@remix-project/claude-bridge",
+  "version": "0.1.0",
+  "description": "Drive your Remix IDE browser tab from your own Claude Code (or any MCP client) using your own AI plan.",
+  "type": "module",
+  "bin": {
+    "remix-claude-bridge": "bin/remix-claude-bridge.mjs"
+  },
+  "files": [
+    "bin",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "ws": "^8.18.0",
+    "zod": "^3.25.0 || ^4.0.0"
+  },
+  "license": "MIT"
+}
