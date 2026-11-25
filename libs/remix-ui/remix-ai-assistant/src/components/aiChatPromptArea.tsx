@@ -82,6 +82,9 @@ interface AiChatPromptAreaProps {
     onCommandUsed?: (command: string) => void
     tipDismissed?: boolean
     onDismissTip?: () => void
+    /** "Bring your own Claude" card, shown at the top of the model menu. */
+    claudeBridgeCard?: React.ReactNode
+    overrideModelName?: string
 }
 
 export default function AiChatPromptArea(props: AiChatPromptAreaProps) {
@@ -147,6 +150,7 @@ export default function AiChatPromptArea(props: AiChatPromptAreaProps) {
               </button>
             )}
           </div>
+          {props.claudeBridgeCard}
           <ModelSelectorMenu
             availableModels={props.availableModels}
             currentChoice={props.selectedModel ? modelKey(props.selectedModel) : props.selectedModelId as string}
@@ -215,6 +219,7 @@ export default function AiChatPromptArea(props: AiChatPromptAreaProps) {
         dispatchActivity={props.dispatchActivity}
         modelBtnRef={props.modelBtnRef}
         textareaRef={props.textareaRef}
+        overrideModelName={props.overrideModelName}
         assistantChoice={props.assistantChoice}
         themeTracker={props.themeTracker}
         showModelSelector={props.showModelSelector}

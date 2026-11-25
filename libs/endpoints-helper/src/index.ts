@@ -231,7 +231,7 @@ const discoveryAttempts = new Map<string, Promise<void>>();
  * attempt is discarded so a later retry can try again.
  */
 export async function initEndpoints(baseUrl?: string, timeoutMs = 3000): Promise<void> {
-  const base = (baseUrl || 'https://api.remix.live').replace(/\/$/, '');
+  const base = (baseUrl || process.env.NX_ENDPOINTS_URL || 'https://api.remix.live').replace(/\/$/, '');
   const existing = discoveryAttempts.get(base);
   if (existing) return existing;
 

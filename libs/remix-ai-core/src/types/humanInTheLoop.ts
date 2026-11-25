@@ -30,6 +30,8 @@ export interface ToolApprovalRequest {
   timestamp: number
   /** Set for `screen_capture` only — drives the consent card. */
   consent?: ScreenCaptureConsentInfo
+  /** Who is asking. 'claude-bridge' requests come from the user's own Claude Code, not the in-app agent run. */
+  origin?: 'agent' | 'claude-bridge'
 }
 
 export interface ToolApprovalResponse {

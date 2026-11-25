@@ -24,6 +24,7 @@ import ChatHistoryHeading from './chatHistoryHeading'
 import { ChatHistorySidebar } from './chatHistorySidebar'
 import { AIPanelBackButton } from './aiPanel'
 import AiChatPromptArea from './aiChatPromptArea'
+import { ClaudeBridgeCard, type ClaudeBridgeUiStatus } from './claudeBridgeCard'
 import { CooldownBanner } from './cooldownBanner'
 import { ChatNoticeStrip, type ChatNoticeDisplay, type ChatNoticeActionDisplay } from './chatNoticeStrip'
 import { useModelAccess } from '../hooks/useModelAccess'
@@ -315,6 +316,10 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   // the user's key and which are waiting for one.
   const [byokKeyPresence, setByokKeyPresence] = useState<Record<string, boolean>>({})
   const [usingOwnApiKey, setUsingOwnApiKey] = useState(false)
+  // "Bring your own Claude": chat routed to the user's local Claude Code.
+  const [claudeBridge, setClaudeBridge] = useState<ClaudeBridgeUiStatus | null>(null)
+  const claudeBridgeActiveRef = useRef(false)
+  claudeBridgeActiveRef.current = !!claudeBridge?.chatActive
   const [apiKeyError, setApiKeyError] = useState<ApiKeyErrorEvent | null>(null)
   const [themeTracker, setThemeTracker] = useState<{ name: string } | null>(() => ({ name: getSystemThemeFallback() }))
   const historyRef = useRef<HTMLDivElement | null>(null)
@@ -876,9 +881,12 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
       }
 
       setIsThinking(false)
+      // Read the id now: a stream complete emitted in the same tick clears
+      // the ref before React runs this updater, and the chunk would be lost.
+      const targetId = streamingAssistantIdRef.current
       setMessages(prev =>
         prev.map(m =>
-          m.id === streamingAssistantIdRef.current
+          m.id === targetId
             ? {
               ...m,
               content: m.content + chunk,
@@ -1453,8 +1461,9 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
 
     // Human-in-the-loop: listen for tool approval requests (batch processing)
     const handleToolApproval = (request: ToolApprovalRequest) => {
-      // Don't show new approval dialogs if the request has been stopped
-      if (isStoppedRef.current) return
+      // Don't show new approval dialogs if the request has been stopped.
+      // Claude Code bridge requests are not part of that run: always show them.
+      if (isStoppedRef.current && request.origin !== 'claude-bridge') return
       remixAILogger.log('[Assistant UI] approval requested', request.toolName, request.requestId)
       // "Auto-accept all tool changes" is about file edits. Letting it answer
       // "may we photograph your screen?" would make a privacy decision the
@@ -2424,7 +2433,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
       // feature-blocked this opens planManager with the right reason and
       // returns false so we never show an orphan user bubble + null error.
       try {
-        const ready = await props.plugin.call('assistantState' as any, 'requireReady')
+        const ready = claudeBridgeActiveRef.current || await props.plugin.call('assistantState' as any, 'requireReady')
         if (!ready) return
       } catch { /* assistantState not active — fall through to legacy behaviour */ }
 
@@ -2603,6 +2612,8 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
           // If response is empty, this is a streaming response
           // Set up an empty message that will be filled by stream events
           if (response === '' || response.length === 0) {
+            // A tool event of this turn may already have opened the bubble
+            if (streamingAssistantIdRef.current) return
             streamingAssistantIdRef.current = assistantId
             setMessages(prev => [
               ...prev,
@@ -2850,7 +2861,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
     // requireReady opens planManager and returns false — we preserve the
     // typed prompt (which can be long) so it isn't silently wiped.
     try {
-      const ready = await props.plugin.call('assistantState' as any, 'requireReady')
+      const ready = claudeBridgeActiveRef.current || await props.plugin.call('assistantState' as any, 'requireReady')
       if (!ready) return
     } catch { /* assistantState not active — fall through, sendPrompt will retry the check */ }
 
@@ -3246,6 +3257,26 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
     [handleOpenSettings]
   )
 
+  useEffect(() => {
+    props.plugin.on('remixAI', 'claudeBridgeStatusChanged', (status: ClaudeBridgeUiStatus) => setClaudeBridge(status))
+    props.plugin.call('remixAI', 'getClaudeBridgeStatus' as any).then(setClaudeBridge).catch(() => {})
+    return () => props.plugin.off('remixAI', 'claudeBridgeStatusChanged')
+  }, [props.plugin])
+
+  const claudeBridgeCard = (
+    <ClaudeBridgeCard
+      status={claudeBridge}
+      onEnable={() => { props.plugin.call('remixAI', 'enableClaudeBridge' as any).then(setClaudeBridge).catch(() => {}) }}
+      onDisable={() => { props.plugin.call('remixAI', 'disableClaudeBridge' as any).then(setClaudeBridge).catch(() => {}) }}
+      onRouteChat={(on) => { props.plugin.call('remixAI', 'setClaudeBridgeRouteChat' as any, on).then(setClaudeBridge).catch(() => {}) }}
+      onRotateToken={() => { props.plugin.call('remixAI', 'rotateClaudeBridgeToken' as any).catch(() => {}) }}
+      onUpgrade={() => {
+        setShowModelSelector(false)
+        props.plugin.call('planManager' as any, 'open', { reason: 'feature-required', requiredFeature: 'ai:claude-bridge' }).catch(() => {})
+      }}
+    />
+  )
+
   // `/audit` and `/load-audit-checklist` open the same modal; the mode is what
   // tells it whether to finish by running the audit or just saving checklists.
   const handleLoadAuditChecklist = useCallback((mode: 'audit' | 'checklist' = 'checklist') => {
@@ -3636,7 +3667,9 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
           byokKeyPresence={byokKeyPresence}
           onAddApiKeyClick={handleOpenApiKeySettings}
           aiRoute={aiRouteStatus.route}
-          aiRouteReady={aiRouteStatus.ready}
+          aiRouteReady={aiRouteStatus.ready || !!claudeBridge?.chatActive}
+          claudeBridgeCard={claudeBridgeCard}
+          overrideModelName={claudeBridge?.chatActive ? 'Claude Code' : undefined}
           modelDegradedDetail={selectedModelDegradedDetail}
           isAuthenticated={isAuthenticated}
           onSignIn={handleSignIn}

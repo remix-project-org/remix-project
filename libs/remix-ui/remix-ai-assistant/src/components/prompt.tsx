@@ -58,6 +58,8 @@ export interface PromptAreaProps {
   stopRequest: () => void
   handleLoadSkills?: () => void
   usingOwnApiKey?: boolean
+  /** Shown instead of the model name, e.g. when chat is routed to the user's Claude Code. */
+  overrideModelName?: string
   aiRoute?: 'initializing' | 'agent' | 'tools' | 'chat'
   aiRouteReady?: boolean
   /** Set while the selected model is running well below its usual speed or size. */
@@ -114,6 +116,7 @@ export const PromptArea: React.FC<PromptAreaProps> = ({
   stopRequest,
   selectedOllamaModel,
   usingOwnApiKey,
+  overrideModelName,
   aiRoute = 'chat',
   aiRouteReady = true,
   modelDegradedDetail,
@@ -544,7 +547,7 @@ export const PromptArea: React.FC<PromptAreaProps> = ({
   // Hidden while typing but keeps its space, so the chat above doesn't move
   const tipHidden = !!input
 
-  const modelName = selectedModel?.provider === 'ollama' && selectedOllamaModel
+  const modelName = overrideModelName ? overrideModelName : selectedModel?.provider === 'ollama' && selectedOllamaModel
     ? selectedOllamaModel
     : selectedModel?.displayName || 'Select Model'
 

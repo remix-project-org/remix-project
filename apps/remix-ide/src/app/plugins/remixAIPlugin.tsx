@@ -14,7 +14,7 @@ import type { AuditMatchRequest, AuditMatchResult } from '@remix/remix-ai-core';
 import axios from 'axios';
 import { endpointUrls } from "@remix-endpoints-helper"
 import { Registry } from '@remix-project/remix-lib'
-import { DeepAgentEventBridge, MCPServerManager, PermissionChecker, ModelManager, DeepAgentManager, ChatRequestBuffer, ApiKeySettingsHelper } from './remixAI'
+import { DeepAgentEventBridge, MCPServerManager, PermissionChecker, ModelManager, DeepAgentManager, ChatRequestBuffer, ApiKeySettingsHelper, ClaudeBridgeManager } from './remixAI'
 
 const profile = {
   name: 'remixAI',
@@ -34,7 +34,8 @@ const profile = {
     'clearCaches', 'cancelRequest',
     'getAllowedModels', 'setModelAccess',
     'isUsingOwnApiKey', 'getApiKeyStatus', 'fallbackToProxy',
-    'getRouteStatus', 'audit_category_match', 'getCompletionStatus'
+    'getRouteStatus', 'audit_category_match', 'getCompletionStatus',
+    'enableClaudeBridge', 'disableClaudeBridge', 'getClaudeBridgeStatus', 'setClaudeBridgeRouteChat', 'rotateClaudeBridgeToken'
   ],
   events: [
     'modelChanged',
@@ -53,7 +54,8 @@ const profile = {
     'aiScreenshotCaptured', 'onAIFileChanged',
     'onInactivityTimeout', 'onModelUsed',
     'onStreamReplace', 'onModelDegraded', 'onTokenUsage',
-    'requestCancelled'
+    'requestCancelled',
+    'claudeBridgeStatusChanged'
   ],
   icon: 'assets/img/remix-logo-blue.png',
   description: 'RemixAI provides AI services to Remix Web3.',
@@ -121,12 +123,19 @@ export class RemixAIPlugin extends Plugin {
   private permissionChecker: PermissionChecker
   private modelManager: ModelManager
   private deepAgentManager: DeepAgentManager
+  private claudeBridge: ClaudeBridgeManager
 
   constructor() {
     super(profile)
     this.eventBridge = new DeepAgentEventBridge()
     this.mcpManager = new MCPServerManager(this as any)
     this.permissionChecker = new PermissionChecker(this as any)
+    this.claudeBridge = new ClaudeBridgeManager({
+      plugin: this as any,
+      getRemixMCPServer: () => this.remixMCPServer,
+      getToken: this.getMcpAuthToken,
+      mcpBaseUrl: () => endpointUrls.mcp
+    })
     this.deepAgentEnabled = true
 
     this.modelManager = new ModelManager({
@@ -445,6 +454,7 @@ export class RemixAIPlugin extends Plugin {
     // The UI cannot use plugin.call() here because remixAI's request queue is busy with
     // the in-flight answer() call that is awaiting this very approval.
     this.on('remixaiassistant' as any, 'toolApprovalResponse', (response: { requestId: string; approved: boolean; modifiedArgs?: Record<string, any>; timedOut?: boolean }) => {
+      if (this.claudeBridge.respondToToolApproval(response)) return
       this.deepAgentManager.respondToToolApproval(response)
     })
 
@@ -506,6 +516,7 @@ export class RemixAIPlugin extends Plugin {
     this.on('auth', 'authStateChanged', async (authState: any) => {
       // New account / new entitlements — re-evaluate completion from scratch.
       this.setCompletionBlock(null)
+      void this.claudeBridge.onAuthChanged()
       await this.refreshMCPServersOnAuthChange(authState);
     });
 
@@ -630,6 +641,7 @@ export class RemixAIPlugin extends Plugin {
 
     // initialize the remix MCP server
     this.remixMCPServer = await createRemixMCPServer(this)
+    this.claudeBridge.start()
 
     return true
   }
@@ -877,6 +889,14 @@ export class RemixAIPlugin extends Plugin {
 
   async answer(prompt: string, params: IParams=GenerationParams): Promise<any> {
     this.emit('chatMessageSent')
+    // Bring-your-own-Claude: the user's local Claude Code does the thinking on
+    // their own plan; the reply streams back through claudeBridge events.
+    if (this.claudeBridge.isChatRouteActive()) {
+      const currentFile = await this.call('fileManager', 'getCurrentFile').catch(() => '')
+      const workspace = await this.call('filePanel', 'getCurrentWorkspace').catch(() => null)
+      remixAILogger.log('[answer][route-flow] dispatch=claude-bridge')
+      return this.claudeBridge.sendChat(prompt, { current_file: currentFile || '', workspace: workspace?.name || '' })
+    }
     const result = await this.withAssistantGate(this.getSelectedModelRequiredFeature(), async () => {
       this.traceRouteDecision('answer', { promptLen: prompt?.length ?? 0 })
       let newPrompt = await this.codeExpAgent.chatCommand(prompt)
@@ -1434,7 +1454,28 @@ export class RemixAIPlugin extends Plugin {
   }
 
   respondToToolApproval(response: { requestId: string; approved: boolean; modifiedArgs?: Record<string, any> }): void {
+    if (this.claudeBridge.respondToToolApproval(response)) return
     this.deepAgentManager.respondToToolApproval(response)
+  }
+
+  enableClaudeBridge() {
+    return this.claudeBridge.enable()
+  }
+
+  disableClaudeBridge() {
+    return this.claudeBridge.disable()
+  }
+
+  getClaudeBridgeStatus() {
+    return this.claudeBridge.getStatus()
+  }
+
+  setClaudeBridgeRouteChat(on: boolean) {
+    return this.claudeBridge.setRouteChat(on)
+  }
+
+  rotateClaudeBridgeToken() {
+    this.claudeBridge.rotateToken()
   }
 
   clearCaches(){
@@ -1444,6 +1485,11 @@ export class RemixAIPlugin extends Plugin {
   }
 
   async cancelRequest(historyMessages?: Array<{ role: 'user' | 'assistant'; content: string }>): Promise<void> {
+    if (this.claudeBridge.isChatRouteActive()) {
+      this.claudeBridge.cancel()
+      this.emit('requestCancelled')
+      return
+    }
     if (this.deepAgentEnabled && this.deepAgentInferencer) {
       // Forward the current chat history so the post-reinit DeepAgent
       // thread can be seeded with the prior turns instead of starting

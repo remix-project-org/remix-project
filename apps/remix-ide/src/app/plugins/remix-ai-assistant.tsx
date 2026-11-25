@@ -399,6 +399,9 @@ export class RemixAIAssistant extends ViewPlugin {
     // Asked to title nothing, the model answers "Empty Message"
     if (!prompt || !prompt.trim()) return
     try {
+      // Chat is driven by the user's own Claude Code: don't spend Remix AI credits on a title
+      const bridge = await this.call('remixAI', 'getClaudeBridgeStatus' as any).catch(() => null)
+      if (bridge?.chatActive) return
       const titlePrompt =
         `Generate a title of at most ${MAX_TITLE_WORDS} words for a chat that begins with the following user message. ` +
         'Reply with ONLY the title — no quotes, no punctuation at the end, no preamble.\n\n' +
