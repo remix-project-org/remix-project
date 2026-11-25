@@ -33,6 +33,16 @@ Claude Code ──stdio──▶ remix-claude-bridge ──wss /mcp/ide/agent─
 
 Keep the Remix tab open. The card shows **Claude Code connected** when both sides are online.
 
+## Claude Desktop, claude.ai and mobile (no install)
+
+Remix is also a remote MCP connector with OAuth sign-in:
+
+1. In Remix, switch on **Your own Claude** in the AI panel's model picker, then open **Connect Claude → Claude Desktop / Web**.
+2. In Claude, go to **Settings → Connectors → Add custom connector**. Name it `Remix` and paste `https://<api-host>/mcp/ide/mcp`.
+3. Click **Connect** and sign in with your Remix account (Google, Discord, wallet or email code), then click **Allow**.
+
+Claude can then use the Remix tools in your open Remix tab. Connected apps are listed on the card, where **Disconnect** revokes access immediately. The plan is checked at sign-in and again on every tool call.
+
 ## Two modes
 
 | | Channel mode (this package) | Tools-only (no install) |
@@ -43,9 +53,10 @@ Keep the Remix tab open. The card shows **Claude Code connected** when both side
 | Claude Code permission prompts answerable from Remix | ✅ | ❌ |
 | Local workspace mirror (`remix_pull_workspace` / `remix_push_files`) | ✅ | ❌ |
 
-Tools-only mode uses the remote MCP endpoint directly:
+Tools-only mode uses the remote MCP endpoint directly. Sign in with `/mcp` in Claude Code (OAuth), or pass the bridge token:
 
 ```sh
+claude mcp add --transport http remix https://<api-host>/mcp/ide/mcp
 claude mcp add --transport http remix https://<api-host>/mcp/ide/mcp --header "Authorization: Bearer rbt_..."
 ```
 

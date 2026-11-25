@@ -35,7 +35,7 @@ const profile = {
     'getAllowedModels', 'setModelAccess',
     'isUsingOwnApiKey', 'getApiKeyStatus', 'fallbackToProxy',
     'getRouteStatus', 'audit_category_match', 'getCompletionStatus',
-    'enableClaudeBridge', 'disableClaudeBridge', 'getClaudeBridgeStatus', 'setClaudeBridgeRouteChat', 'rotateClaudeBridgeToken'
+    'enableClaudeBridge', 'disableClaudeBridge', 'getClaudeBridgeStatus', 'setClaudeBridgeRouteChat', 'rotateClaudeBridgeToken', 'revokeClaudeBridgeGrant'
   ],
   events: [
     'modelChanged',
@@ -1476,6 +1476,10 @@ export class RemixAIPlugin extends Plugin {
 
   rotateClaudeBridgeToken() {
     this.claudeBridge.rotateToken()
+  }
+
+  revokeClaudeBridgeGrant(grantId: string) {
+    this.claudeBridge.revokeGrant(grantId)
   }
 
   clearCaches(){

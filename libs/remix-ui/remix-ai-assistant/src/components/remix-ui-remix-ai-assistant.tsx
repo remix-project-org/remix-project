@@ -3270,6 +3270,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
       onDisable={() => { props.plugin.call('remixAI', 'disableClaudeBridge' as any).then(setClaudeBridge).catch(() => {}) }}
       onRouteChat={(on) => { props.plugin.call('remixAI', 'setClaudeBridgeRouteChat' as any, on).then(setClaudeBridge).catch(() => {}) }}
       onRotateToken={() => { props.plugin.call('remixAI', 'rotateClaudeBridgeToken' as any).catch(() => {}) }}
+      onRevokeGrant={(id) => { props.plugin.call('remixAI', 'revokeClaudeBridgeGrant' as any, id).catch(() => {}) }}
       onUpgrade={() => {
         setShowModelSelector(false)
         props.plugin.call('planManager' as any, 'open', { reason: 'feature-required', requiredFeature: 'ai:claude-bridge' }).catch(() => {})

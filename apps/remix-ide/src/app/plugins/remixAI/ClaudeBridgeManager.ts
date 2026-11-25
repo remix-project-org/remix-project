@@ -25,6 +25,15 @@ export interface ClaudeBridgeAgent {
   connectedAt: number
 }
 
+/** An app connected through OAuth (Claude Desktop, claude.ai, …); revocable from the IDE. */
+export interface ClaudeBridgeGrant {
+  id: string
+  clientName: string
+  redirectHost: string
+  createdAt: number
+  lastUsedAt: number
+}
+
 export interface ClaudeBridgeStatus {
   enabled: boolean
   state: ClaudeBridgeState
@@ -33,6 +42,7 @@ export interface ClaudeBridgeStatus {
   bridgeToken: string | null
   tokenExpiresInDays: number | null
   agents: ClaudeBridgeAgent[]
+  grants: ClaudeBridgeGrant[]
   userId: string | null
   feature: string | null
   error: string | null
@@ -119,6 +129,7 @@ export class ClaudeBridgeManager {
   private bridgeToken: string | null = null
   private tokenExpiresInDays: number | null = null
   private agents: ClaudeBridgeAgent[] = []
+  private grants: ClaudeBridgeGrant[] = []
   private userId: string | null = null
   private feature: string | null = null
   private error: string | null = null
@@ -171,6 +182,12 @@ export class ClaudeBridgeManager {
     this.send({ type: 'rotate_token' })
   }
 
+  revokeGrant(grantId: string) {
+    this.grants = this.grants.filter(g => g.id !== grantId)
+    this.changed()
+    this.send({ type: 'revoke_grant', grantId })
+  }
+
   /** Chat goes to the user's agent instead of hosted models. */
   isChatRouteActive(): boolean {
     return this.enabled && this.routeChat && this.state === 'connected' && this.agents.some(a => a.channels)
@@ -187,6 +204,7 @@ export class ClaudeBridgeManager {
       bridgeToken: this.bridgeToken,
       tokenExpiresInDays: this.tokenExpiresInDays,
       agents: this.agents,
+      grants: this.grants,
       userId: this.userId,
       feature: this.feature,
       error: this.error,
@@ -346,6 +364,10 @@ export class ClaudeBridgeManager {
       this.changed()
       break
     }
+    case 'grants':
+      this.grants = Array.isArray(msg.grants) ? msg.grants : []
+      this.changed()
+      break
     case 'rpc': {
       const response = await this.handleRpc(msg.message, msg.source)
       this.send({ type: 'rpc_result', id: msg.id, response })

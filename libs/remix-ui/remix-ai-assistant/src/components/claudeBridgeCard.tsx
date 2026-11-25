@@ -10,6 +10,7 @@ export interface ClaudeBridgeUiStatus {
   bridgeToken: string | null
   tokenExpiresInDays: number | null
   agents: { id: string; client: string; version?: string; channels: boolean; cwd?: string; connectedAt: number }[]
+  grants?: { id: string; clientName: string; redirectHost: string; createdAt: number; lastUsedAt: number }[]
   error: string | null
   agentRelayUrl: string
   httpMcpUrl: string
@@ -23,8 +24,22 @@ interface Props {
   onDisable: () => void
   onRouteChat: (on: boolean) => void
   onRotateToken: () => void
+  onRevokeGrant: (grantId: string) => void
   onUpgrade: () => void
 }
+
+type SetupTab = 'desktop' | 'code'
+
+const ago = (t: number) => {
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000))
+  if (s < 90) return 'just now'
+  if (s < 3600) return `${Math.round(s / 60)} min ago`
+  if (s < 86400 * 2) return `${Math.round(s / 3600)} h ago`
+  return `${Math.round(s / 86400)} days ago`
+}
+
+// Apps used through the connector in the last few minutes count as "connected"
+const RECENT_MS = 10 * 60_000
 
 const DEFAULT_AGENT_URL = 'wss://tokens.staging.remix.live/mcp/ide/agent'
 
@@ -70,32 +85,36 @@ function CopyLine({ label, text, dataId }: { label: string; text: string; dataId
   )
 }
 
-export function ClaudeBridgeCard({ status, onEnable, onDisable, onRouteChat, onRotateToken, onUpgrade }: Props) {
+export function ClaudeBridgeCard({ status, onEnable, onDisable, onRouteChat, onRotateToken, onRevokeGrant, onUpgrade }: Props) {
   const [showSetup, setShowSetup] = useState(false)
+  const [tab, setTab] = useState<SetupTab>('desktop')
   const enabled = !!status?.enabled
   const state = status?.state || 'off'
   const channelAgent = status?.agents.find(a => a.channels)
   const anyAgent = status?.agents[0]
   const token = status?.bridgeToken || ''
   const urlEnv = status && status.agentRelayUrl !== DEFAULT_AGENT_URL ? ` --env REMIX_BRIDGE_URL=${status.agentRelayUrl}` : ''
-  const setupOpen = showSetup || (state === 'connected' && !anyAgent)
+  const grants = status?.grants || []
+  const recentApp = grants.find(g => Date.now() - g.lastUsedAt < RECENT_MS)
+  const setupOpen = showSetup || (state === 'connected' && !anyAgent && !grants.length)
 
   let line: React.ReactNode
-  if (!enabled) line = <>Drive this workspace from Claude Code on your computer, using your own Claude plan.</>
+  if (!enabled) line = <>Let Claude (Desktop, claude.ai or Claude Code) work in this IDE, using your own Claude plan.</>
   else if (state === 'connecting') line = <><i className="fas fa-spinner fa-spin me-1"></i>Connecting to Remix…</>
   else if (state === 'signed-out') line = <>Sign in to Remix to connect Claude Code.</>
   else if (state === 'forbidden') line = <>The Claude Code bridge is part of the <b>Remix + Claude Code</b> plan.</>
   else if (state === 'error') line = <span className="text-warning">{status?.error || 'Connection problem'}</span>
   else if (channelAgent) line = <><span className="text-success">●</span> Claude Code connected{channelAgent.cwd ? <> · <span title={channelAgent.cwd}>{channelAgent.cwd.split(/[\\/]/).pop()}</span></> : null}</>
   else if (anyAgent) line = <><span className="text-success">●</span> {anyAgent.client} connected (tools only)</>
-  else line = <><span className="text-warning">●</span> Waiting for Claude Code…</>
+  else if (recentApp) line = <><span className="text-success">●</span> {recentApp.clientName} connected</>
+  else line = <><span className="text-warning">●</span> Waiting for Claude…</>
 
   return (
     <div className="rai-claude-bridge border-bottom px-3 py-2" data-id="claude-bridge-card" onClick={(e) => e.stopPropagation()}>
       <div className="d-flex align-items-center justify-content-between">
         <div className="d-flex align-items-center" style={{ gap: 8 }}>
-          <i className="fas fa-terminal"></i>
-          <span className="fw-bold small">Claude Code</span>
+          <i className="fas fa-plug"></i>
+          <span className="fw-bold small">Your own Claude</span>
           <span className="badge bg-secondary" style={{ fontSize: '0.6rem' }}>YOUR PLAN</span>
         </div>
         <ToggleSwitch
@@ -133,9 +152,23 @@ export function ClaudeBridgeCard({ status, onEnable, onDisable, onRouteChat, onR
             </div>
           )}
           <button type="button" className="btn btn-link btn-sm p-0 mt-1 small" data-id="claude-bridge-setup-toggle" onClick={() => setShowSetup(!setupOpen)}>
-            {setupOpen ? 'Hide setup' : 'Setup / connect another terminal'}
+            {setupOpen ? 'Hide setup' : 'Connect Claude'}
           </button>
-          {setupOpen && token && (
+          {setupOpen && (
+            <div className="btn-group btn-group-sm w-100 mt-2" role="tablist">
+              <button type="button" data-id="claude-bridge-tab-desktop" className={`btn ${tab === 'desktop' ? 'btn-secondary' : 'btn-outline-secondary'}`} onClick={() => setTab('desktop')}>Claude Desktop / Web</button>
+              <button type="button" data-id="claude-bridge-tab-code" className={`btn ${tab === 'code' ? 'btn-secondary' : 'btn-outline-secondary'}`} onClick={() => setTab('code')}>Claude Code</button>
+            </div>
+          )}
+          {setupOpen && tab === 'desktop' && (
+            <div className="mt-2" data-id="claude-bridge-setup-desktop">
+              <div className="small mb-2">1. In Claude, open <b>Settings → Connectors → Add custom connector</b>.</div>
+              <CopyLine label="2. Name it Remix and paste this URL" dataId="claude-bridge-connector-url" text={status.httpMcpUrl} />
+              <div className="small mb-1">3. Click <b>Connect</b> and sign in with your Remix account.</div>
+              <div className="small text-muted">Keep this tab open: Claude works in it. Works in Claude Desktop, claude.ai and the Claude mobile app.</div>
+            </div>
+          )}
+          {setupOpen && tab === 'code' && token && (
             <div className="mt-2" data-id="claude-bridge-setup">
               <CopyLine
                 label="1. Add Remix to Claude Code (once)"
@@ -148,14 +181,28 @@ export function ClaudeBridgeCard({ status, onEnable, onDisable, onRouteChat, onR
                 text="claude --dangerously-load-development-channels server:remix"
               />
               <CopyLine
-                label="Tools only, no install (Claude Code, Cursor, any MCP client)"
+                label="Or tools only, no install: add it, then run /mcp in Claude Code to sign in"
                 dataId="claude-bridge-cmd-http"
-                text={`claude mcp add --transport http remix ${status.httpMcpUrl} --header "Authorization: Bearer ${token}"`}
+                text={`claude mcp add --transport http remix ${status.httpMcpUrl}`}
               />
               <div className="small text-muted d-flex justify-content-between align-items-center">
                 <span>Token valid {status.tokenExpiresInDays ?? 30} days. Keep it private.</span>
                 <button type="button" className="btn btn-link btn-sm p-0 small" data-id="claude-bridge-rotate" onClick={onRotateToken}>New token</button>
               </div>
+            </div>
+          )}
+          {grants.length > 0 && (
+            <div className="mt-2" data-id="claude-bridge-grants">
+              <div className="small text-muted mb-1">Connected apps</div>
+              {grants.map(g => (
+                <div key={g.id} className="d-flex align-items-center justify-content-between small py-1" data-id="claude-bridge-grant" data-grant={g.id}>
+                  <span title={`Connected ${new Date(g.createdAt).toLocaleString()}`}>
+                    {Date.now() - g.lastUsedAt < RECENT_MS ? <span className="text-success">● </span> : null}
+                    {g.clientName} <span className="text-muted">· {g.redirectHost} · {ago(g.lastUsedAt)}</span>
+                  </span>
+                  <button type="button" className="btn btn-link btn-sm p-0 small text-danger" data-id="claude-bridge-grant-revoke" onClick={() => onRevokeGrant(g.id)}>Disconnect</button>
+                </div>
+              ))}
             </div>
           )}
         </>
