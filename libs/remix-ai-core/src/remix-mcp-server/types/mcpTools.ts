@@ -49,6 +49,7 @@ export interface ToolExecutionContext {
   permissions: string[];
   timestamp: Date | number;
   requestId?: string;
+  requestsPerMinute?: number;
 }
 
 /**

@@ -352,7 +352,9 @@ export class RemixMCPServer extends EventEmitter implements IRemixMCPServer {
         currentFile,
         permissions: permissionCheckResult.userPermissions,
         timestamp,
-        requestId: executionId
+        requestId: executionId,
+        sessionId: call.sessionId,
+        requestsPerMinute: call.requestsPerMinute
       };
 
       const securityResult = await this._securityMiddleware.validateToolCall(call, context, this._plugin);

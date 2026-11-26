@@ -48,6 +48,10 @@ export interface IMCPTool {
 export interface IMCPToolCall {
   name: string;
   arguments?: Record<string, any>;
+  /** Caller identity for rate limiting, e.g. 'claude-bridge'; defaults to a shared bucket. */
+  sessionId?: string;
+  /** Per-caller rate limit override (requests per minute). */
+  requestsPerMinute?: number;
 }
 
 export interface IMCPToolResult {

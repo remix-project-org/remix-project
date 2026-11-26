@@ -158,7 +158,7 @@ export class SecurityMiddleware extends BaseMiddleware {
       return { allowed: true, risk: 'low' };
     }
 
-    const maxRequests = config.rateLimit?.requestsPerMinute || config.maxRequestsPerMinute || 100;
+    const maxRequests = context.requestsPerMinute || config.rateLimit?.requestsPerMinute || config.maxRequestsPerMinute || 100;
     let timestamps = this.rateLimitTracker.get(identifier) || [];
 
     const windowStart = now - windowMs;
