@@ -1,0 +1,292 @@
+/**
+ * Remix know-how for the user's own Claude ("Bring your own Claude" bridge).
+ *
+ * Single source of truth for what an external Claude (Code, Desktop, claude.ai)
+ * learns about Remix: the playbook sent as MCP server instructions, the
+ * workflow prompts served through MCP `prompts/*`, and the sub-agent specs the
+ * Claude Code plugin is generated from (apps/remix-claude-bridge/scripts).
+ * Role prompts are reused from the RemixAI deep agent so both stay in sync.
+ */
+import {
+  COMPREHENSIVE_AUDITOR_SUBAGENT_PROMPT,
+  QUICKDAPP_SPECIALIST_SUBAGENT_PROMPT,
+  REMIX_VISION_SUBAGENT_PROMPT,
+  SOLIDITY_CODE_GENERATION_PROMPT,
+  CODE_EXPLANATION_PROMPT
+} from '../inferencers/deepagent/prompts/system/lightPrompts'
+import { GAS_OPTIMIZER_SUBAGENT_PROMPT } from '../inferencers/deepagent/prompts/subagents/gasOptimizerPrompt'
+import { SECURITY_AUDITOR_SUBAGENT_PROMPT } from '../inferencers/deepagent/prompts/subagents/securityAuditorPrompt'
+import { CODE_REVIEWER_SUBAGENT_PROMPT } from '../inferencers/deepagent/prompts/subagents/codeReviewerPrompt'
+import { WEB3_EDUCATOR_SUBAGENT_PROMPT } from '../inferencers/deepagent/prompts/subagents/web3EducatorPrompt'
+
+export const REMIX_BRIDGE_KNOWHOW_VERSION = '1'
+
+export const REMIX_ARGUMENT_FORMATS = `Argument formats for deploy_contract / call_contract / send_transaction:
+- address: 0x + 40 hex chars
+- bytesN: 0x + N*2 hex chars, right-padded with 0s (bytes32 = 0x + 64 chars)
+- uintN/intN: decimal integer (as a string for large values)
+- bool: true/false; string: UTF-8; arrays: JSON arrays whose elements follow the same rules
+- value (ETH sent): in wei; use ether_to_wei, never convert by hand`
+
+export const REMIX_BRIDGE_PLAYBOOK = `You are connected to the user's live Remix IDE browser tab (Remix, the Solidity IDE) through the Remix bridge. Everything you do is visible to the user in Remix immediately.
+
+WHERE THINGS LIVE
+- The workspace is in the browser, NOT on the local disk. Use the Remix tools, never local file or shell tools, for workspace files. Paths are workspace-relative (contracts/Token.sol, scripts/deploy.ts, tests/Token_test.sol).
+- "This file", "my contract", "what I have open": call get_current_file / get_opened_files first. open_file shows a file to the user.
+- Read with directory_list and file_read; for big files use grep_file and read_file_chunk instead of reading everything. Write with file_write (whole file), file_replace (targeted edit) or workspace_write_files (many files).
+
+WORKFLOW
+1. Inspect before you edit. Keep changes small and verifiable.
+2. After every Solidity edit run solidity_compile and fix errors until clean. get_compilation_result has the details; get_contract_abi gives a contract's ABI; set_compiler_config changes version, optimizer, EVM version.
+3. Deploy with deploy_contract to the current environment (get_current_environment; Remix VM by default: free, instant, funded test accounts from get_user_accounts). Read with call_contract, change state with send_transaction, list instances with get_deployed_contracts. On live networks, simulate_transaction first and say what will happen before sending.
+4. Failed transaction: start_debug_session with the tx hash, then the decode_*, get_stack_at, storage_view_at tools to find the failing line.
+5. Static analysis: slither_scan. Architecture and patterns: classify_contract. Tutorials: tutorials_list / start_tutorial.
+6. Unit conversions (wei/ether/hex/timestamps): always use the conversion tools.
+
+KNOWLEDGE
+- remix_skills_list returns ~100 curated Ethereum skills (OpenZeppelin import paths, security, gas optimization, testing, Uniswap, Chainlink, ENS, Circle, L2s, ...). Before non-trivial work in one of those areas call remix_skill with the id and follow it. Load only what you need.
+- Solidity style: SPDX header, pragma with ^, NatSpec, OpenZeppelin imports such as @openzeppelin/contracts/token/ERC20/ERC20.sol. Remix resolves npm imports itself; no install step.
+- Long outputs (audit reports, docs, plans) go into workspace files (e.g. audit_reports/<Contract>/<run>/report.md), not into the chat; then summarise in a few lines.
+
+${REMIX_ARGUMENT_FORMATS}
+
+GUARDRAILS
+- Risky actions (writes, deploys, transactions, deletes) may wait for the user to approve them in Remix. If one is declined, do not retry unless the user asks.
+- DApp frontends: use the remix_dapp tool (call it with action "help" first).
+- Drive the UI (get_ui_map, inspect_ui, click_element) only when no dedicated tool exists.
+- Remix also offers ready-made workflows as MCP prompts (audit, gas, debug, deploy, build a dApp, learn). In Claude Code with the Remix plugin, delegate long multi-step jobs to the remix-* sub-agents to keep this conversation small.`
+
+const REMIX_AGENT_PREAMBLE = `You work inside the user's live Remix IDE through the Remix MCP tools (the "remix" server; in Claude Code their names look like mcp__remix__file_read or mcp__plugin_remix_remix__file_read). The workspace lives in the browser, not on the local disk: never use local file or shell tools for it. Paths are workspace-relative. Start from get_current_file / get_opened_files when the user means "this contract". Your final message goes back to the main conversation: keep it short and name any files you wrote.`
+
+export interface RemixBridgePromptArg {
+  name: string
+  description: string
+  required?: boolean
+}
+
+export interface RemixBridgePrompt {
+  name: string
+  title: string
+  description: string
+  arguments: RemixBridgePromptArg[]
+  /** Remix feature flag the prompt needs (checked in the IDE). */
+  feature?: string
+  /** Claude Code sub-agent that runs this workflow when the plugin is installed. */
+  agent?: string
+  render: (args: Record<string, string | undefined>) => string
+}
+
+export interface RemixBridgeAgent {
+  name: string
+  description: string
+  prompt: string
+  /** Claude Code model alias; omitted = inherit the session's model. */
+  model?: 'sonnet' | 'opus' | 'haiku' | 'inherit'
+  color?: string
+}
+
+const target = (file?: string) => file ? `the file ${file}` : 'the contract the user has open (get_current_file; ask if nothing is open)'
+
+const AUDIT_AGENT_PROMPT = `${REMIX_AGENT_PREAMBLE}
+
+${SECURITY_AUDITOR_SUBAGENT_PROMPT}
+
+REMIX AUDIT FLOW
+- Always run slither_scan on the file and use its findings, then review the code yourself; triage false positives.
+- Without checklists, write the report to audit_reports/<Contract>/run-<YYYY-MM-DD-HHMMSS>/summary.md and reply with a short severity summary plus the path.
+- If audits/<Contract>/ already holds checklists (created by the Remix auditor), follow this procedure instead of a free-form review:
+
+${COMPREHENSIVE_AUDITOR_SUBAGENT_PROMPT.replace(/6\) After writing summary\.md, call render_ui[\s\S]*?answered it\./, '6) After writing summary.md, offer audience-specific rewrites in your reply instead of rendering UI.')}`
+
+const GAS_AGENT_PROMPT = `${REMIX_AGENT_PREAMBLE}
+
+${GAS_OPTIMIZER_SUBAGENT_PROMPT}
+
+REMIX GAS FLOW
+- Load the gas optimization skill (remix_skills_list, look for gas) and use only the parts relevant to the code.
+- Measure: compile with the user's optimizer settings (get_compiler_config), deploy on Remix VM and compare gasUsed of the key functions before and after when it matters.
+- Save the full report as audit_reports/<Contract>/run-<YYYY-MM-DD-HHMMSS>/gas_audit_report.md; reply with at most 100 words and the path. Only change the code when asked.`
+
+const REVIEW_AGENT_PROMPT = `${REMIX_AGENT_PREAMBLE}
+
+${CODE_REVIEWER_SUBAGENT_PROMPT}
+
+Write the full review to audit_reports/<Contract>/run-<YYYY-MM-DD-HHMMSS>/code_review.md and reply with the top issues and the path.`
+
+const COMPILER_AGENT_PROMPT = `${REMIX_AGENT_PREAMBLE}
+
+You get Solidity compiling cleanly in Remix.
+- solidity_compile the target file; read errors from the result or get_compilation_result.
+- Fix errors at the root cause with file_replace / file_write, then compile again. Repeat until there are no errors; also fix warnings that point at real bugs.
+- Version or EVM mismatches: get_compiler_versions, then set_compiler_config to a version that satisfies the pragma. Keep imports as npm paths (@openzeppelin/...); Remix resolves them.
+- Reply with what was wrong, what you changed and the final compile status.`
+
+const DEPLOYER_AGENT_PROMPT = `${REMIX_AGENT_PREAMBLE}
+
+You deploy and exercise contracts in Remix.
+- get_current_environment first. Remix VM is the default: free and instant, with funded accounts from get_user_accounts. On a live network (injected wallet) say so and confirm with the user before deploying; simulate_transaction first.
+- Compile, then deploy_contract with correctly formatted constructor arguments. Verify with get_deployed_contracts and a read via call_contract.
+- Interact: call_contract for views, send_transaction for state changes (value in wei via ether_to_wei). Use run_script for scripted flows (scripts/*.ts).
+- Testing: Solidity unit tests live in tests/*_test.sol (Remix unit testing). Write focused tests for the behaviour that matters.
+
+${REMIX_ARGUMENT_FORMATS}
+
+Reply with addresses, tx hashes, results and anything that failed.`
+
+const DEBUGGER_AGENT_PROMPT = `${REMIX_AGENT_PREAMBLE}
+
+You find out why a transaction failed or behaved unexpectedly.
+- Get the tx hash (from the user, or the last send_transaction / deploy result). start_debug_session with it.
+- Walk the trace: get_valid_source_location_from_vm_trace_index maps steps to source; decode_locals_at / decode_state_at / storage_view_at / get_stack_at show values; jump_to moves the debugger in the UI so the user sees the spot.
+- Find the revert or wrong value, name the exact line and condition, and propose the minimal fix. Apply it only when asked, then compile and re-run the transaction to prove it.`
+
+const SOLIDITY_DEV_AGENT_PROMPT = `${REMIX_AGENT_PREAMBLE}
+
+${SOLIDITY_CODE_GENERATION_PROMPT}
+- Load the OpenZeppelin skill (remix_skills_list / remix_skill) and any protocol skill relevant to the task before writing code; use current OpenZeppelin v5 APIs.
+- Write the contract into contracts/, compile until clean, and add tests/<Name>_test.sol for the core behaviour when the task is more than a snippet.
+- Reply with the files written and how to deploy or try it.`
+
+const VISION_AGENT_PROMPT = `${REMIX_AGENT_PREAMBLE}
+
+${REMIX_VISION_SUBAGENT_PROMPT}`
+
+const DAPP_AGENT_PROMPT = `${REMIX_AGENT_PREAMBLE}
+
+You build and update DApp frontends for deployed contracts with Remix QuickDapp. Every DApp tool is reached through the remix_dapp tool: call remix_dapp({action:"help"}) once to get each action's parameter schema, then remix_dapp({action:"<tool name>", args:{...}}).
+Where the rules below say "ask" or "STOP", return your questions as your final message; the main conversation relays the answers in a new request. You are stateless: that request must carry all earlier answers and identifiers.
+
+${QUICKDAPP_SPECIALIST_SUBAGENT_PROMPT.replace(/write_file/g, 'file_write')}`
+
+const EDUCATOR_AGENT_PROMPT = `${REMIX_AGENT_PREAMBLE}
+
+${WEB3_EDUCATOR_SUBAGENT_PROMPT}
+
+In Remix you can also put runnable examples into the workspace (file_write), compile and deploy them on Remix VM so the learner sees them work, and open interactive tutorials with tutorials_list / start_tutorial.`
+
+export const REMIX_BRIDGE_AGENTS: RemixBridgeAgent[] = [
+  { name: 'remix-auditor', color: 'red', description: 'Security audit of a Solidity contract in the user\'s Remix IDE: runs slither_scan, reviews the code, writes a report into the Remix workspace. Use for any audit, security review or "is this safe" request about Remix contracts.', prompt: AUDIT_AGENT_PROMPT },
+  { name: 'remix-gas-optimizer', color: 'yellow', description: 'Analyses and reduces gas usage of Solidity contracts in Remix, with measured before/after numbers on Remix VM. Use for gas, cost or optimisation requests.', prompt: GAS_AGENT_PROMPT },
+  { name: 'remix-code-reviewer', color: 'cyan', description: 'Code quality review (readability, NatSpec, structure, best practices) of Solidity in the Remix workspace. Use for "review my code" without a security focus.', prompt: REVIEW_AGENT_PROMPT },
+  { name: 'remix-compiler', color: 'blue', description: 'Gets Solidity in the Remix workspace compiling cleanly: fixes compiler errors, pragma and version issues, compiler config. Use whenever compilation fails.', prompt: COMPILER_AGENT_PROMPT, model: 'sonnet' },
+  { name: 'remix-deployer', color: 'green', description: 'Deploys contracts in Remix (Remix VM or the selected network), calls functions, sends transactions, runs scripts and Solidity unit tests. Use to deploy, try out or test a contract.', prompt: DEPLOYER_AGENT_PROMPT },
+  { name: 'remix-debugger', color: 'orange', description: 'Debugs a failed or unexpected transaction with the Remix step debugger and pinpoints the failing line. Use when a transaction reverted or returned something unexpected.', prompt: DEBUGGER_AGENT_PROMPT },
+  { name: 'remix-solidity-dev', color: 'purple', description: 'Writes new Solidity contracts and features in the Remix workspace using OpenZeppelin and the Remix skills, then compiles and tests them. Use for "create/build/write a contract".', prompt: SOLIDITY_DEV_AGENT_PROMPT },
+  { name: 'remix-vision', color: 'pink', description: 'Sees and operates the Remix IDE interface: what is on screen, where a feature is, clicking buttons and filling fields. Use for questions about the Remix UI.', prompt: VISION_AGENT_PROMPT, model: 'sonnet' },
+  { name: 'remix-dapp-builder', color: 'green', description: 'Generates or updates a web frontend (QuickDapp) for a deployed contract in Remix. Use for "make a dApp / UI / frontend for my contract".', prompt: DAPP_AGENT_PROMPT },
+  { name: 'remix-educator', color: 'cyan', description: 'Teaches Solidity and Web3 concepts with runnable examples and Remix tutorials. Use for beginners and "explain / teach me" questions.', prompt: EDUCATOR_AGENT_PROMPT }
+]
+
+const agentPrompt = (name: string) => REMIX_BRIDGE_AGENTS.find(a => a.name === name)!.prompt
+
+/**
+ * Each prompt works on its own (Desktop, claude.ai) and also tells Claude Code
+ * to hand the job to the matching sub-agent when the plugin is installed.
+ */
+function withAgent(agent: string, task: string): string {
+  return `${task}
+
+If a "${agent}" sub-agent is available (Claude Code with the Remix plugin), delegate this whole task to it and pass along every detail above. Otherwise do it yourself following these instructions:
+
+${agentPrompt(agent)}`
+}
+
+export const REMIX_BRIDGE_PROMPTS: RemixBridgePrompt[] = [
+  {
+    name: 'audit',
+    title: 'Audit contract (Remix)',
+    description: 'Security audit with Slither and a written report in your Remix workspace',
+    arguments: [{ name: 'file', description: 'Contract path in Remix (default: the open file)' }],
+    agent: 'remix-auditor',
+    render: a => withAgent('remix-auditor', `Run a security audit of ${target(a.file)} in my Remix IDE.`)
+  },
+  {
+    name: 'optimize-gas',
+    title: 'Optimize gas (Remix)',
+    description: 'Find and measure gas savings for a contract',
+    arguments: [{ name: 'file', description: 'Contract path (default: the open file)' }, { name: 'focus', description: 'Optional focus, e.g. storage, loops, deployment cost' }],
+    agent: 'remix-gas-optimizer',
+    render: a => withAgent('remix-gas-optimizer', `Optimise the gas usage of ${target(a.file)}${a.focus ? `, focusing on ${a.focus}` : ''}.`)
+  },
+  {
+    name: 'review',
+    title: 'Review code (Remix)',
+    description: 'Code quality review of a Solidity file',
+    arguments: [{ name: 'file', description: 'Contract path (default: the open file)' }],
+    agent: 'remix-code-reviewer',
+    render: a => withAgent('remix-code-reviewer', `Review the code quality of ${target(a.file)}.`)
+  },
+  {
+    name: 'compile-fix',
+    title: 'Compile & fix (Remix)',
+    description: 'Compile and fix all errors',
+    arguments: [{ name: 'file', description: 'Contract path (default: the open file)' }],
+    agent: 'remix-compiler',
+    render: a => withAgent('remix-compiler', `Compile ${target(a.file)} and fix every error until it compiles cleanly.`)
+  },
+  {
+    name: 'deploy',
+    title: 'Deploy & try (Remix)',
+    description: 'Deploy a contract to the selected environment and exercise it',
+    arguments: [{ name: 'contract', description: 'Contract name or file (default: the open file)' }, { name: 'args', description: 'Constructor arguments, if any' }],
+    agent: 'remix-deployer',
+    render: a => withAgent('remix-deployer', `Deploy ${a.contract ? `the contract ${a.contract}` : target()}${a.args ? ` with constructor arguments ${a.args}` : ''} in Remix, then call its main functions to show it works.`)
+  },
+  {
+    name: 'debug-tx',
+    title: 'Debug transaction (Remix)',
+    description: 'Find out why a transaction failed',
+    arguments: [{ name: 'tx', description: 'Transaction hash (default: the last failed one)' }],
+    agent: 'remix-debugger',
+    render: a => withAgent('remix-debugger', `Debug ${a.tx ? `transaction ${a.tx}` : 'the last failed transaction'} in Remix and tell me exactly why it failed.`)
+  },
+  {
+    name: 'write-contract',
+    title: 'Write a contract (Remix)',
+    description: 'Create a new Solidity contract with OpenZeppelin, compiled and tested',
+    arguments: [{ name: 'description', description: 'What the contract should do', required: true }],
+    agent: 'remix-solidity-dev',
+    render: a => withAgent('remix-solidity-dev', `Write a Solidity contract in my Remix workspace: ${a.description || '(ask me what it should do)'}.`)
+  },
+  {
+    name: 'explain',
+    title: 'Explain contract (Remix)',
+    description: 'Explain what a contract does',
+    arguments: [{ name: 'file', description: 'Contract path (default: the open file)' }],
+    render: a => `Explain ${target(a.file)} from my Remix IDE. Read it with the Remix tools first. ${CODE_EXPLANATION_PROMPT}`
+  },
+  {
+    name: 'build-dapp',
+    title: 'Build a dApp (Remix)',
+    description: 'Generate a web frontend for a deployed contract',
+    arguments: [{ name: 'description', description: 'What the dApp should do or look like' }],
+    feature: 'dapp:quickdapp',
+    agent: 'remix-dapp-builder',
+    render: a => withAgent('remix-dapp-builder', `Build a dApp frontend in Remix for my deployed contract${a.description ? `: ${a.description}` : ''}.`)
+  },
+  {
+    name: 'learn',
+    title: 'Learn Solidity (Remix)',
+    description: 'Guided learning with runnable examples in Remix',
+    arguments: [{ name: 'topic', description: 'What you want to learn (default: start from the basics)' }],
+    agent: 'remix-educator',
+    render: a => withAgent('remix-educator', `Teach me ${a.topic || 'Solidity from the basics'}, hands-on in my Remix IDE.`)
+  }
+]
+
+/** MCP `prompts/list` entries (without the renderer). */
+export function listRemixBridgePrompts(has: (feature: string) => boolean = () => true) {
+  return REMIX_BRIDGE_PROMPTS
+    .filter(p => !p.feature || has(p.feature))
+    .map(({ name, title, description, arguments: args }) => ({ name, title, description, arguments: args }))
+}
+
+/** MCP `prompts/get` result, or null when the prompt is unknown. */
+export function getRemixBridgePrompt(name: string, args: Record<string, string | undefined> = {}) {
+  const p = REMIX_BRIDGE_PROMPTS.find(x => x.name === name)
+  if (!p) return null
+  return {
+    description: p.description,
+    messages: [{ role: 'user' as const, content: { type: 'text' as const, text: p.render(args) } }]
+  }
+}

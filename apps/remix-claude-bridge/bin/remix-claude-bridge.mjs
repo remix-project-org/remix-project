@@ -13,7 +13,7 @@ import WebSocket from 'ws';
 import { z } from 'zod';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { ListToolsRequestSchema, CallToolRequestSchema, ListPromptsRequestSchema, GetPromptRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
 const VERSION = '0.1.0';
 const DEFAULT_URL = 'wss://tokens.staging.remix.live/mcp/ide/agent';
@@ -28,6 +28,13 @@ const TOKEN = arg('token') || process.env.REMIX_BRIDGE_TOKEN;
 const URL_ = arg('url') || process.env.REMIX_BRIDGE_URL || DEFAULT_URL;
 const ROOT = path.resolve(arg('root') || process.env.REMIX_BRIDGE_ROOT || process.cwd());
 const log = (...a) => process.stderr.write(`[remix-bridge] ${a.join(' ')}\n`);
+
+// Local-only behaviour; the Remix playbook itself is fetched from the IDE at startup.
+const LOCAL_INSTRUCTIONS = [
+  'Messages that arrive as <channel source="remix" chat_id="..."> were typed by the user in the Remix AI chat panel. Do the work, then ALWAYS answer with the remix_reply tool, passing the same chat_id; the user cannot see your terminal output. Use remix_reply with final=false for short progress updates on long tasks.',
+  'remix_pull_workspace / remix_push_files copy files between the Remix workspace and the local directory when the user wants to use local tooling (git, forge, tests).',
+].join(' ');
+const PLAYBOOK_WAIT_MS = 4_000;
 
 const INSTRUCTIONS = [
   "You are connected to the user's live Remix IDE browser tab through the Remix bridge.",
@@ -310,16 +317,37 @@ async function main() {
   }
 
   const relay = new Relay();
+  relay.connect();
+  const playbook = await Promise.race([
+    relay.rpc('bridge/instructions', {}).then((r) => r?.result?.instructions).catch(() => null),
+    new Promise((r) => setTimeout(() => r(null), PLAYBOOK_WAIT_MS)),
+  ]);
   const server = new Server(
     { name: 'remix', version: VERSION },
     {
       capabilities: {
         tools: { listChanged: true },
+        prompts: { listChanged: true },
         experimental: { 'claude/channel': {}, 'claude/channel/permission': {} },
       },
-      instructions: INSTRUCTIONS,
+      instructions: typeof playbook === 'string' && playbook ? `${playbook}\n\n${LOCAL_INSTRUCTIONS}` : INSTRUCTIONS,
     },
   );
+
+  server.setRequestHandler(ListPromptsRequestSchema, async () => {
+    try {
+      const res = await relay.rpc('prompts/list', {});
+      return { prompts: res?.result?.prompts || [] };
+    } catch {
+      return { prompts: [] };
+    }
+  });
+
+  server.setRequestHandler(GetPromptRequestSchema, async (req) => {
+    const res = await relay.rpc('prompts/get', req.params);
+    if (res?.error) throw new Error(res.error.message || 'Remix prompt error');
+    return res.result;
+  });
 
   let ideTools = [];
   server.setRequestHandler(ListToolsRequestSchema, async () => {
@@ -388,6 +416,7 @@ async function main() {
   relay.onIdeChange = (ide) => {
     log(`Remix IDE ${ide.connected ? 'connected' : 'disconnected'}`);
     server.sendToolListChanged().catch(() => {});
+    server.sendPromptListChanged().catch(() => {});
   };
 
   const shutdown = () => { relay.closed = true; relay.ws?.close(); process.exit(0); };
@@ -395,7 +424,6 @@ async function main() {
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
 
-  relay.connect();
   await server.connect(new StdioServerTransport());
   log(`ready (relay ${URL_}, root ${ROOT})`);
 }

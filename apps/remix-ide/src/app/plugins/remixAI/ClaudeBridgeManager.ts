@@ -1,4 +1,4 @@
-import { remixAILogger, shouldRequireApproval, getToolMetadata, type ToolApprovalRequest } from '@remix/remix-ai-core'
+import { remixAILogger, shouldRequireApproval, getToolMetadata, type ToolApprovalRequest, REMIX_BRIDGE_PLAYBOOK, REMIX_BRIDGE_KNOWHOW_VERSION, listRemixBridgePrompts, getRemixBridgePrompt, REMIX_BRIDGE_PROMPTS } from '@remix/remix-ai-core'
 import type { RemixMCPServer } from '@remix/remix-ai-core'
 
 /**
@@ -103,8 +103,84 @@ const BRIDGE_TOOLS = [
     }
   }
 ]
-const BRIDGE_TOOL_NAMES = new Set(BRIDGE_TOOLS.map(t => t.name))
-const BRIDGE_SAFE_TOOLS = new Set(['workspace_snapshot'])
+/** Read-only helpers RemixAI's own agent has as LangChain tools, plus EthSkills and the DApp proxy. */
+const KNOWHOW_TOOLS = [
+  {
+    name: 'get_current_file',
+    description: 'Path of the file currently active in the Remix editor. Use it when the user says "this file" or "my contract".',
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'get_opened_files',
+    description: 'Paths of all files open in Remix editor tabs.',
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'get_contract_abi',
+    description: 'ABI of a contract from the last compilation in Remix (compile first).',
+    inputSchema: { type: 'object', properties: { contractName: { type: 'string', description: 'Contract name, e.g. MyToken' } }, required: ['contractName'] }
+  },
+  {
+    name: 'remix_skills_list',
+    description: 'List the curated Remix/Ethereum skills (id, name, description): OpenZeppelin, security, gas, testing, Uniswap, Chainlink, ENS, L2s and more. Load one with remix_skill before non-trivial work in that area.',
+    inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'Optional filter on id, name or description' } } }
+  },
+  {
+    name: 'remix_skill',
+    description: 'Load a Remix skill by id: returns its SKILL.md guide and the names of its resource files. Pass resource to read one resource file.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Skill id from remix_skills_list' },
+        resource: { type: 'string', description: 'Optional resource file name to read instead of the guide' }
+      },
+      required: ['id']
+    }
+  },
+  {
+    name: 'remix_dapp',
+    description: 'Remix QuickDapp: generate or update a web frontend (DApp) for deployed contracts. Call with action "help" first to get every action and its parameter schema, then {action, args}.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', description: 'help, or one of the DApp tools listed by help (list_dapps, generate_dapp, update_dapp, finalize_dapp_generation, ...)' },
+        args: { type: 'object', description: 'Arguments for the action, as described by help' }
+      },
+      required: ['action']
+    }
+  }
+]
+const BRIDGE_TOOL_NAMES = new Set([...BRIDGE_TOOLS, ...KNOWHOW_TOOLS].map(t => t.name))
+const BRIDGE_SAFE_TOOLS = new Set(['workspace_snapshot', 'get_current_file', 'get_opened_files', 'get_contract_abi', 'remix_skills_list', 'remix_skill'])
+/** Large DApp-generator schemas (~5k tokens) are reached through remix_dapp instead of the tool list. */
+const DAPP_TOOL_NAMES = new Set(['list_dapps', 'generate_dapp', 'generate_graph_dapp', 'generate_zk_dapp', 'generate_noir_zk_dapp', 'finalize_dapp_generation', 'update_dapp', 'generate_dapp_docs', 'fetch_figma_design'])
+const DAPP_SAFE_ACTIONS = new Set(['help', 'list_dapps'])
+/** Tools that only make sense for RemixAI's own agent (its chat UI and model picker). */
+const REMIX_AGENT_ONLY_TOOLS = new Set(['render_ui', 'list_models', 'switch_model'])
+const BRIDGE_RATE_LIMIT_PER_MIN = 600
+/** Keeps one tool result well under Claude Code's MCP output limit (~25k tokens). */
+const MAX_RESULT_CHARS = 60_000
+const UNCAPPED_TOOLS = new Set(['workspace_snapshot'])
+const SERVER_WAIT_MS = 15_000
+
+function capResult(result: any, tool: string) {
+  const content = result?.content
+  if (!Array.isArray(content)) return result
+  const total = content.reduce((n: number, c: any) => n + (c?.type === 'text' ? (c.text?.length || 0) : 0), 0)
+  if (total <= MAX_RESULT_CHARS) return result
+  let budget = MAX_RESULT_CHARS
+  const capped = content.map((c: any) => {
+    if (c?.type !== 'text' || typeof c.text !== 'string') return c
+    const text = c.text.slice(0, Math.max(0, budget))
+    budget -= text.length
+    return { ...c, text }
+  }).filter((c: any) => c?.type !== 'text' || c.text.length)
+  const hint = tool === 'file_read' ? 'Use grep_file or read_file_chunk to read the rest.' : 'Narrow the request (smaller range, filter or path) to see the rest.'
+  capped.push({ type: 'text', text: `\n[Remix truncated this result: ${total} characters, showing the first ${MAX_RESULT_CHARS}. ${hint}]` })
+  return { ...result, content: capped }
+}
+
+const errText = (e: any) => typeof e === 'string' ? e : e?.message || e?.error || JSON.stringify(e)
 
 const ok = (payload: any) => ({ content: [{ type: 'text', text: typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2) }], isError: false })
 const fail = (message: string) => ({ content: [{ type: 'text', text: `Error: ${message}` }], isError: true })
@@ -511,12 +587,26 @@ export class ClaudeBridgeManager {
 
   private async handleRpc(message: any, source?: string): Promise<any> {
     const id = message?.id
-    const server = this.deps.getRemixMCPServer()
+    // Remix know-how is served without the tool server so it is available as soon as the tab connects
+    if (message.method === 'bridge/instructions') {
+      return { jsonrpc: '2.0', id, result: { instructions: REMIX_BRIDGE_PLAYBOOK, version: REMIX_BRIDGE_KNOWHOW_VERSION } }
+    }
+    if (message.method === 'prompts/list') {
+      const has = await this.featureChecker()
+      return { jsonrpc: '2.0', id, result: { prompts: listRemixBridgePrompts(has) } }
+    }
+    if (message.method === 'prompts/get') {
+      const prompt = getRemixBridgePrompt(message.params?.name, message.params?.arguments || {})
+      if (!prompt) return { jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown prompt: ${message.params?.name}` } }
+      return { jsonrpc: '2.0', id, result: prompt }
+    }
+    const server = await this.waitForServer()
     if (!server) return { jsonrpc: '2.0', id, error: { code: -32603, message: 'Remix tools are still loading, retry in a moment.' } }
     try {
       if (message.method === 'tools/list') {
         const res: any = await server.handleMessage(message)
-        const tools = [...(res?.result?.tools || []).filter((t: any) => !BRIDGE_TOOL_NAMES.has(t.name)), ...BRIDGE_TOOLS]
+        const hidden = (n: string) => BRIDGE_TOOL_NAMES.has(n) || DAPP_TOOL_NAMES.has(n) || REMIX_AGENT_ONLY_TOOLS.has(n)
+        const tools = [...(res?.result?.tools || []).filter((t: any) => !hidden(t.name)), ...BRIDGE_TOOLS, ...KNOWHOW_TOOLS]
         return { jsonrpc: '2.0', id, result: { tools } }
       }
       if (message.method !== 'tools/call') {
@@ -528,17 +618,27 @@ export class ClaudeBridgeManager {
       const args = message.params?.arguments || {}
       const inChat = !!this.activeChat
       if (inChat) this.deps.plugin.emit('onToolCall', { toolName: name, toolInput: args, status: 'start' })
+      // remix_dapp is a proxy: approval and execution follow the DApp tool it names
+      const isDapp = name === 'remix_dapp'
+      const action: string = isDapp ? String(args.action || '') : name
+      const callArgs = isDapp ? (args.args && typeof args.args === 'object' ? args.args : {}) : args
       let result: any
       try {
-        const approved = await this.requireApproval(name, args)
-        if (!approved) {
-          result = fail(`The user declined ${name} in the Remix IDE. Do not retry it unless they ask.`)
-        } else if (BRIDGE_TOOL_NAMES.has(name)) {
-          result = await this.runBridgeTool(name, args)
+        const unknownDapp = isDapp && action !== 'help' && !DAPP_TOOL_NAMES.has(action)
+        const approved = unknownDapp || (isDapp && DAPP_SAFE_ACTIONS.has(action)) ? true : await this.requireApproval(action, callArgs)
+        if (unknownDapp) {
+          result = fail(`Unknown remix_dapp action "${action}". Call remix_dapp with action "help" for the list.`)
+        } else if (!approved) {
+          result = fail(`The user declined ${action} in the Remix IDE. Do not retry it unless they ask.`)
+        } else if (isDapp && action === 'help') {
+          result = await this.dappHelp(server)
+        } else if (BRIDGE_TOOL_NAMES.has(action)) {
+          result = await this.runBridgeTool(action, callArgs)
         } else {
-          const res: any = await server.handleMessage({ id, method: 'tools/call', params: { name, arguments: args } } as any)
+          const res: any = await server.handleMessage({ id, method: 'tools/call', params: { name: action, arguments: callArgs, sessionId: 'claude-bridge', requestsPerMinute: BRIDGE_RATE_LIMIT_PER_MIN } } as any)
           result = res?.error ? fail(res.error.message) : res?.result
         }
+        if (!UNCAPPED_TOOLS.has(action)) result = capResult(result, action)
       } finally {
         if (inChat) this.deps.plugin.emit('onToolCall', { toolName: name, toolInput: args, status: 'end' })
       }
@@ -552,9 +652,84 @@ export class ClaudeBridgeManager {
     }
   }
 
+  private async waitForServer(): Promise<RemixMCPServer | undefined> {
+    const deadline = Date.now() + SERVER_WAIT_MS
+    let server = this.deps.getRemixMCPServer()
+    while (!server && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 250))
+      server = this.deps.getRemixMCPServer()
+    }
+    return server
+  }
+
+  private async featureChecker(): Promise<(feature: string) => boolean> {
+    const features = new Set<string>()
+    for (const f of new Set(REMIX_BRIDGE_PROMPTS.map(p => p.feature).filter(Boolean))) {
+      if (await this.deps.plugin.call('assistantState', 'hasFeature', f).catch(() => false)) features.add(f)
+    }
+    return (f: string) => features.has(f)
+  }
+
+  private async dappHelp(server: RemixMCPServer) {
+    const res: any = await server.handleMessage({ id: 'dapp-help', method: 'tools/list' } as any)
+    const actions = (res?.result?.tools || [])
+      .filter((t: any) => DAPP_TOOL_NAMES.has(t.name))
+      .map((t: any) => ({ action: t.name, description: t.description, args: t.inputSchema }))
+    return ok({ usage: 'remix_dapp({action: "<action>", args: {...}})', actions })
+  }
+
+  private async ethSkills() {
+    const api: any = await this.deps.plugin.call('auth', 'getEthSkillsApi').catch(() => null)
+    if (!api) throw new Error('Remix skills are not available; make sure you are signed in to Remix.')
+    return api
+  }
+
   private async runBridgeTool(name: string, args: any) {
     const fm = (method: string, ...a: any[]) => this.deps.plugin.call('fileManager', method, ...a)
     switch (name) {
+    case 'get_current_file': {
+      const file = await fm('getCurrentFile').catch(() => null)
+      return ok(file ? { path: file } : { path: null, note: 'No file is open in the editor.' })
+    }
+    case 'get_opened_files': {
+      const opened = await fm('getOpenedFiles').catch(() => null)
+      const paths = Array.isArray(opened) ? opened : Object.values(opened || {})
+      const current = await fm('getCurrentFile').catch(() => null)
+      return ok({ files: paths, current: current || null })
+    }
+    case 'get_contract_abi': {
+      const name = String(args.contractName || '')
+      if (!name) return fail('contractName is required')
+      const compilation: any = await this.deps.plugin.call('solidity', 'getCompilationResult').catch(() => null)
+      const contracts = compilation?.data?.contracts || {}
+      for (const [file, fileContracts] of Object.entries<any>(contracts)) {
+        if (fileContracts?.[name]) return ok({ contract: name, file, abi: fileContracts[name].abi })
+      }
+      return fail(compilation ? `Contract ${name} is not in the last compilation result. Compile its file first.` : 'Nothing compiled yet. Run solidity_compile first.')
+    }
+    case 'remix_skills_list': {
+      const res = await (await this.ethSkills()).listSkills()
+      if (!res?.ok || !Array.isArray(res.data?.skills)) return fail(`Could not load skills (HTTP ${res?.status}): ${errText(res?.error)}`)
+      const q = String(args.query || '').toLowerCase()
+      const skills = res.data.skills
+        .filter((s: any) => s?.id && s.available !== false)
+        .map((s: any) => ({ id: s.id, name: s.name, description: s.description || '' }))
+        .filter((s: any) => !q || `${s.id} ${s.name} ${s.description}`.toLowerCase().includes(q))
+      return ok({ total: skills.length, skills })
+    }
+    case 'remix_skill': {
+      const skillId = String(args.id || '')
+      if (!skillId) return fail('id is required (see remix_skills_list)')
+      const res = await (await this.ethSkills()).getSkill(skillId)
+      if (!res?.ok || !res.data) return fail(`Skill ${skillId} could not be loaded (HTTP ${res?.status}): ${errText(res?.error)}`)
+      const resources: Record<string, string> = res.data.resources || {}
+      if (args.resource) {
+        const content = resources[args.resource]
+        return typeof content === 'string' ? ok(content) : fail(`Skill ${skillId} has no resource "${args.resource}". Available: ${Object.keys(resources).join(', ') || 'none'}`)
+      }
+      const names = Object.keys(resources)
+      return ok(`${res.data.content || ''}${names.length ? `\n\n---\nResource files (read with remix_skill {id: "${skillId}", resource}): ${names.join(', ')}` : ''}`)
+    }
     case 'file_write': {
       if (typeof args.path !== 'string' || typeof args.content !== 'string') return fail('path and content are required strings')
       await this.writeFile(args.path, args.content)
