@@ -212,6 +212,8 @@ export function updateEndpoints(config: RemixConfig): void {
   // Handle mcpCorsProxy alias
   if (config.services.mcp) {
     endpointUrls.mcpCorsProxy = `${base}${config.services.mcp}`;
+    // EthSkills is served by the MCP proxy; manifests that don't list it would leave it on the production default
+    if (!(config.services as any).ethskills) endpointUrls.ethskills = `${base}${config.services.mcp}/ethskills`;
   } // SSO must always point to auth.api.remix.live (separate auth domain)
   //endpointUrls.sso = 'https://auth.api.remix.live/sso';
 }
