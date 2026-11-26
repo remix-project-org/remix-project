@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "remix": {
+      "type": "http",
+      "url": "https://tokens.staging.remix.live/mcp/ide/mcp"
+    }
+  }
+}

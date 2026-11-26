@@ -1,0 +1,21 @@
+{
+  "name": "remix",
+  "version": "0.1.0",
+  "description": "Drive your live Remix IDE (Solidity, Ethereum) with your own Claude: Remix tools, sub-agents for audit, gas, deploy and debugging, and /remix commands.",
+  "author": {
+    "name": "Remix Project",
+    "url": "https://remix-project.org"
+  },
+  "homepage": "https://remix.ethereum.org",
+  "repository": "https://github.com/remix-project-org/remix-project",
+  "privacyPolicyUrl": "https://remix-project.org/privacy",
+  "license": "MIT",
+  "keywords": [
+    "remix",
+    "solidity",
+    "ethereum",
+    "smart-contracts",
+    "web3",
+    "ide"
+  ]
+}

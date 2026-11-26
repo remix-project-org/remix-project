@@ -1,0 +1,31 @@
+{
+  "name": "remix",
+  "owner": {
+    "name": "Remix Project",
+    "url": "https://remix-project.org"
+  },
+  "description": "Remix IDE plugins for Claude Code: use your own Claude plan to build, audit and deploy smart contracts in Remix.",
+  "version": "0.1.0",
+  "plugins": [
+    {
+      "name": "remix",
+      "source": "./plugins/remix",
+      "category": "development",
+      "tags": [
+        "solidity",
+        "ethereum"
+      ]
+    },
+    {
+      "name": "remix-live",
+      "source": "./plugins/remix-live",
+      "category": "development",
+      "tags": [
+        "solidity",
+        "ethereum",
+        "channels"
+      ],
+      "defaultEnabled": false
+    }
+  ]
+}

@@ -18,5 +18,11 @@
     "ws": "^8.18.0",
     "zod": "^3.25.0 || ^4.0.0"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "scripts": {
+    "build:plugin": "node scripts/build-plugin.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
 }

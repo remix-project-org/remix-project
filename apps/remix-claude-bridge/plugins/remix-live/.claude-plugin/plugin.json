@@ -1,0 +1,48 @@
+{
+  "name": "remix-live",
+  "version": "0.1.0",
+  "description": "Remix for Claude Code with live chat: everything in the remix plugin, plus messages typed in the Remix AI panel arrive in your Claude Code session (channels).",
+  "author": {
+    "name": "Remix Project",
+    "url": "https://remix-project.org"
+  },
+  "homepage": "https://remix.ethereum.org",
+  "repository": "https://github.com/remix-project-org/remix-project",
+  "privacyPolicyUrl": "https://remix-project.org/privacy",
+  "license": "MIT",
+  "keywords": [
+    "remix",
+    "solidity",
+    "ethereum",
+    "smart-contracts",
+    "web3",
+    "ide"
+  ],
+  "userConfig": {
+    "bridge_token": {
+      "type": "string",
+      "title": "Remix bridge token",
+      "description": "In Remix: AI assistant → Claude card → Copy token (starts with rbt_).",
+      "required": true,
+      "sensitive": true
+    }
+  },
+  "mcpServers": {
+    "remix": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/server/remix-claude-bridge.mjs"
+      ],
+      "env": {
+        "REMIX_BRIDGE_TOKEN": "${user_config.bridge_token}",
+        "REMIX_BRIDGE_URL": "wss://tokens.staging.remix.live/mcp/ide/agent"
+      }
+    }
+  },
+  "channels": [
+    {
+      "server": "remix",
+      "displayName": "Remix IDE"
+    }
+  ]
+}
