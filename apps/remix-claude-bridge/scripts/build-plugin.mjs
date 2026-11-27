@@ -73,7 +73,7 @@ Remix (the Solidity IDE in the browser) is driven through a relay at Remix's API
 Explain in plain words: Remix is the editor, Claude is the assistant. Once connected Claude can read and write their contracts, compile, deploy to a test chain (Remix VM: free, no real money) and explain everything it does. Suggest a first step, for example \`/remix:learn\` or "write me a simple token contract".
 
 ## Live mode (advanced)
-The \`remix-live\` plugin also lets the user chat from the Remix panel and have this Claude Code session answer. It needs a bridge token (Remix → AI assistant → Claude card → Copy token) and Claude Code started with:
+The \`remix-live\` plugin also lets the user chat from the Remix panel and have this Claude Code session answer. Remix shows the install command with the user's bridge token in it (AI assistant → model picker → Your own Claude → Claude Code tab). Then start Claude Code with:
 
     claude --dangerously-load-development-channels plugin:remix-live@remix
 
@@ -151,7 +151,7 @@ async function main() {
         bridge_token: {
           type: 'string',
           title: 'Remix bridge token',
-          description: 'In Remix: AI assistant → Claude card → Copy token (starts with rbt_).',
+          description: 'In Remix: AI assistant → model picker → Your own Claude → Claude Code tab → Your bridge token (copy button). It starts with rbt_ and has a dot in it.',
           required: true,
           sensitive: true
         }
@@ -167,16 +167,20 @@ async function main() {
     }
   ), null, 2) + '\n')
 
-  write(path.join(APP, '.claude-plugin', 'marketplace.json'), JSON.stringify({
+  // Same marketplace twice: in this folder (local path installs) and at the repo root,
+  // so `claude plugin marketplace add remix-project-org/remix-project` works.
+  const marketplace = (prefix) => JSON.stringify({
     name: 'remix',
     owner: AUTHOR,
     description: 'Remix IDE plugins for Claude Code: use your own Claude plan to build, audit and deploy smart contracts in Remix.',
     version: PKG.version,
     plugins: [
-      { name: 'remix', source: './plugins/remix', category: 'development', tags: ['solidity', 'ethereum'] },
-      { name: 'remix-live', source: './plugins/remix-live', category: 'development', tags: ['solidity', 'ethereum', 'channels'], defaultEnabled: false }
+      { name: 'remix', source: `${prefix}/plugins/remix`, category: 'development', tags: ['solidity', 'ethereum'] },
+      { name: 'remix-live', source: `${prefix}/plugins/remix-live`, category: 'development', tags: ['solidity', 'ethereum', 'channels'] }
     ]
-  }, null, 2) + '\n')
+  }, null, 2) + '\n'
+  write(path.join(APP, '.claude-plugin', 'marketplace.json'), marketplace('.'))
+  write(path.join(APP, '..', '..', '.claude-plugin', 'marketplace.json'), marketplace(`./${path.relative(path.join(APP, '..', '..'), APP)}`))
 
   console.log(`Generated plugins for ${API}: ${kh.REMIX_BRIDGE_AGENTS.length} agents, ${kh.REMIX_BRIDGE_PROMPTS.length} commands, 2 skills (knowhow v${kh.REMIX_BRIDGE_KNOWHOW_VERSION})`)
 }

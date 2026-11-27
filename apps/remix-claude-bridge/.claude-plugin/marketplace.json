@@ -24,8 +24,7 @@
         "solidity",
         "ethereum",
         "channels"
-      ],
-      "defaultEnabled": false
+      ]
     }
   ]
 }

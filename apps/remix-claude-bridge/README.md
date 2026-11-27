@@ -40,15 +40,18 @@ This folder is also a Claude Code plugin marketplace with two plugins. Both brin
 | Plugin | Connection | Setup |
 |---|---|---|
 | `remix` | Remote MCP over HTTP, OAuth sign-in | Nothing to paste: `/mcp` → remix → Authenticate |
-| `remix-live` | This package, bundled into the plugin (no npm install), with channels | Asks for your bridge token when enabled |
+| `remix-live` | This package, bundled into the plugin (no npm install), with channels | Needs your bridge token; Remix shows the install command with it filled in |
 
 ```sh
-/plugin marketplace add remix-project-org/remix-project   # or a local path to this folder
-/plugin install remix@remix
-# advanced, live chat from the Remix panel:
-/plugin install remix-live@remix
+# the marketplace lives at the repo root (or use a local path to this folder)
+claude plugin marketplace add remix-project-org/remix-project --sparse .claude-plugin apps/remix-claude-bridge/plugins
+claude plugin install remix@remix
+# advanced, live chat from the Remix panel. Copy this from the Claude card in Remix:
+claude plugin install remix-live@remix --config bridge_token=rbt_...
 claude --dangerously-load-development-channels plugin:remix-live@remix
 ```
+
+Running the `install` command again with a new token replaces the old one. Commands and sub-agents are prefixed with the plugin name: `/remix:audit` or `/remix-live:audit`.
 
 Enable only one of the two plugins at a time, because they provide the same tools. Each plugin contains:
 

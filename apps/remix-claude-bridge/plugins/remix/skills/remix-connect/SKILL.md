@@ -18,7 +18,7 @@ Remix (the Solidity IDE in the browser) is driven through a relay at Remix's API
 Explain in plain words: Remix is the editor, Claude is the assistant. Once connected Claude can read and write their contracts, compile, deploy to a test chain (Remix VM: free, no real money) and explain everything it does. Suggest a first step, for example `/remix:learn` or "write me a simple token contract".
 
 ## Live mode (advanced)
-The `remix-live` plugin also lets the user chat from the Remix panel and have this Claude Code session answer. It needs a bridge token (Remix → AI assistant → Claude card → Copy token) and Claude Code started with:
+The `remix-live` plugin also lets the user chat from the Remix panel and have this Claude Code session answer. Remix shows the install command with the user's bridge token in it (AI assistant → model picker → Your own Claude → Claude Code tab). Then start Claude Code with:
 
     claude --dangerously-load-development-channels plugin:remix-live@remix
 

@@ -41,7 +41,8 @@ const ago = (t: number) => {
 // Apps used through the connector in the last few minutes count as "connected"
 const RECENT_MS = 10 * 60_000
 
-const DEFAULT_AGENT_URL = 'wss://tokens.staging.remix.live/mcp/ide/agent'
+// Plugin marketplace at the repo root; sparse so Claude Code doesn't clone the whole monorepo
+const PLUGIN_MARKETPLACE_CMD = 'claude plugin marketplace add remix-project-org/remix-project --sparse .claude-plugin apps/remix-claude-bridge/plugins'
 
 // Tokens are long; show a short form. Copy still uses the full command.
 const shortenTokens = (text: string) => text.replace(/rbt_[A-Za-z0-9._-]{16,}/g, (t) => `${t.slice(0, 10)}…${t.slice(-6)}`)
@@ -93,7 +94,6 @@ export function ClaudeBridgeCard({ status, onEnable, onDisable, onRouteChat, onR
   const channelAgent = status?.agents.find(a => a.channels)
   const anyAgent = status?.agents[0]
   const token = status?.bridgeToken || ''
-  const urlEnv = status && status.agentRelayUrl !== DEFAULT_AGENT_URL ? ` --env REMIX_BRIDGE_URL=${status.agentRelayUrl}` : ''
   const grants = status?.grants || []
   const recentApp = grants.find(g => Date.now() - g.lastUsedAt < RECENT_MS)
   const setupOpen = showSetup || (state === 'connected' && !anyAgent && !grants.length)
@@ -170,16 +170,18 @@ export function ClaudeBridgeCard({ status, onEnable, onDisable, onRouteChat, onR
           )}
           {setupOpen && tab === 'code' && token && (
             <div className="mt-2" data-id="claude-bridge-setup">
+              <CopyLine label="1. Add the Remix plugin marketplace (once)" dataId="claude-bridge-cmd-marketplace" text={PLUGIN_MARKETPLACE_CMD} />
               <CopyLine
-                label="1. Add Remix to Claude Code (once)"
-                dataId="claude-bridge-cmd-add"
-                text={`claude mcp add remix --env REMIX_BRIDGE_TOKEN=${token}${urlEnv} -- npx -y @remix-project/claude-bridge`}
+                label="2. Install the plugin with your token (run it again after New token)"
+                dataId="claude-bridge-cmd-install"
+                text={`claude plugin install remix-live@remix --config bridge_token=${token}`}
               />
               <CopyLine
-                label="2. Start Claude Code with the Remix channel (chat from this panel)"
+                label="3. Start Claude Code with live chat from this panel"
                 dataId="claude-bridge-cmd-run"
-                text="claude --dangerously-load-development-channels server:remix"
+                text="claude --dangerously-load-development-channels plugin:remix-live@remix"
               />
+              <CopyLine label="Your bridge token" dataId="claude-bridge-token" text={token} />
               <CopyLine
                 label="Or tools only, no install: add it, then run /mcp in Claude Code to sign in"
                 dataId="claude-bridge-cmd-http"

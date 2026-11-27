@@ -22,7 +22,7 @@
     "bridge_token": {
       "type": "string",
       "title": "Remix bridge token",
-      "description": "In Remix: AI assistant → Claude card → Copy token (starts with rbt_).",
+      "description": "In Remix: AI assistant → model picker → Your own Claude → Claude Code tab → Your bridge token (copy button). It starts with rbt_ and has a dot in it.",
       "required": true,
       "sensitive": true
     }
