@@ -133,7 +133,8 @@ export default function DeployedContractsPortraitView() {
       setIsResolvingEns(true)
       try {
         const network = await plugin.call('udappEnv', 'getNetwork')
-        const currentChainId = network?.chainId ?? 1
+        // VM has no ENSIP-11 coin-type records; treat it as mainnet so ENS always resolves.
+        const currentChainId = network?.name === 'VM' ? 1 : (network?.chainId ?? 1)
         const resolved = await resolveEnsToAddress(input, currentChainId)
         if (!resolved) {
           trackAddContractFailed('ens_failed')
