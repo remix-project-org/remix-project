@@ -1,476 +1,356 @@
-import { Plugin } from '@remixproject/engine'
-import { createPublicClient, createWalletClient, custom, type Hex } from 'viem'
-import {
-  ENS_EVENTS,
-  OWNABLE_ABI,
-  POLL_INTERVAL,
-  REVERSE_REGISTRAR_ABI_L1,
-  REVERSE_REGISTRAR_ABI_L2,
-  REVERSE_REGISTRAR_READ_ABI,
-  SUPPORTED_CHAINS,
-  buildFullName,
-  createEnsJob,
-  fetchEnsJobStatus,
-  fetchEnsNetworks,
-  fetchEnsPreflight,
-  getEnsEventName,
-  getReverseRegistrar,
-  isL1EnsChain,
-  lookupPrimaryEnsName,
-  type EnsEventName,
-  type JobResult,
-  type PreflightRequest,
-  type PrimaryEnsCheckParams,
-  type PrimaryEnsCheckResult,
-  type RegisterForwardParams,
-  type ReverseCheckParams,
-  type ReverseCheckResult,
-} from '@remix-ui/run-tab-deployed-contracts/ens-contract-names'
+import { getEnsEndpoint, ensParentName, ensSepolia } from '@remix-endpoints-helper'
+import { createPublicClient, http, type Hex } from 'viem'
+import { mainnet, sepolia } from 'viem/chains'
+import { normalize } from 'viem/ens'
+import type { DeployedContract } from './types'
 
-const MAX_JOB_POLL_FAILURES = 3
+export const PARENT_NAME = ensParentName
+export const ENS_APP_BASE = ensSepolia ? 'https://sepolia.app.ens.domains' : 'https://app.ens.domains'
+export const POLL_INTERVAL = 2000
+export const DEBOUNCE_MS = 600
 
-const profile = {
-  name: 'ensContractNames',
-  displayName: 'ENS Contract Names',
-  description: 'Manages ENS contract naming operations for deployed contracts',
-  methods: [
-    'getSupportedNetworks',
-    'preflight',
-    'registerForward',
-    'getJob',
-    'checkReverseStatus',
-    'setReverse',
-    'checkPrimaryEnsName',
-    'lookupPrimary',
-    'cancelOperation',
-  ],
-  events: [
-    ENS_EVENTS.forwardStatus,
-    ENS_EVENTS.forwardCompleted,
-    ENS_EVENTS.forwardFailed,
-    ENS_EVENTS.reverseStatus,
-    ENS_EVENTS.reverseCompleted,
-    ENS_EVENTS.reverseFailed,
-    ENS_EVENTS.primaryEnsStatus,
-  ],
-  version: '0.0.1',
+export const ENS_REVERSE_REGISTRAR_L1 = '0xa58E81fe9b61B5c3fE2AFD33CF304c454AbFc7Cb' as Hex
+export const ENS_REVERSE_REGISTRAR_L2 = '0x0000000000D8e504002cC26E3Ec46D81971C1664' as Hex
+
+export const REVERSE_REGISTRAR_READ_ABI = [
+  {
+    name: 'nameForAddr',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [{ name: 'addr', type: 'address' }],
+    outputs: [{ name: '', type: 'string' }],
+  },
+] as const
+
+export const REVERSE_REGISTRAR_ABI_L1 = [
+  {
+    name: 'defaultResolver',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'address' }],
+  },
+  {
+    name: 'setNameForAddr',
+    type: 'function',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'addr', type: 'address' },
+      { name: 'owner', type: 'address' },
+      { name: 'resolver', type: 'address' },
+      { name: 'name', type: 'string' },
+    ],
+    outputs: [{ name: '', type: 'bytes32' }],
+  },
+] as const
+
+export const REVERSE_REGISTRAR_ABI_L2 = [
+  {
+    name: 'setNameForAddr',
+    type: 'function',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'addr', type: 'address' },
+      { name: 'name', type: 'string' },
+    ],
+    outputs: [],
+  },
+] as const
+
+export const OWNABLE_ABI = [
+  {
+    name: 'owner',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'address' }],
+  },
+] as const
+
+export const SUPPORTED_CHAINS = new Map<number, string>([
+  [11155111, 'Sepolia'],
+  [1, 'Ethereum Mainnet'],
+  [8453, 'Base'],
+  [42161, 'Arbitrum One'],
+  [10, 'OP Mainnet'],
+  [59144, 'Linea'],
+  [534352, 'Scroll'],
+])
+
+export const CHAIN_EXPLORERS: Record<number, { url: string; name: string }> = {
+  11155111: { url: 'https://sepolia.etherscan.io', name: 'Etherscan (Sepolia)' },
+  1: { url: 'https://etherscan.io', name: 'Etherscan' },
+  8453: { url: 'https://basescan.org', name: 'Basescan' },
+  42161: { url: 'https://arbiscan.io', name: 'Arbiscan' },
+  10: { url: 'https://optimistic.etherscan.io', name: 'Etherscan (OP)' },
+  59144: { url: 'https://lineascan.build', name: 'Lineascan' },
+  534352: { url: 'https://scrollscan.com', name: 'Scrollscan' },
 }
 
-const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+export type PreflightStatus =
+  | 'idle' | 'checking' | 'available' | 'available_for_chain'
+  | 'current' | 'taken' | 'unsupported_chain' | 'parent_not_owned'
+  | 'name_not_controlled' | 'project_not_controlled' | 'validation_only' | 'read_only'
+  | 'error'
 
-export class EnsContractNamesPlugin extends Plugin {
-  private cancelledOperations = new Set<string>()
+export type JobStep = 'pending' | 'checking' | 'creating_project' | 'creating_label' | 'setting_forward' | 'completed' | 'failed'
+export type ViewStep = 'input' | 'registering' | 'reverse' | 'done' | 'error'
+export type ReverseStatus = 'idle' | 'checking' | 'set' | 'not_set' | 'wrong_chain' | 'unavailable'
+export type PrimaryEnsStatus = 'idle' | 'checking' | 'verified' | 'unverified' | 'unavailable'
 
-  constructor() {
-    super(profile)
+export const ENS_EVENTS = {
+  forwardStatus: 'forwardStatus',
+  forwardCompleted: 'forwardCompleted',
+  forwardFailed: 'forwardFailed',
+  reverseStatus: 'reverseStatus',
+  reverseCompleted: 'reverseCompleted',
+  reverseFailed: 'reverseFailed',
+  primaryEnsStatus: 'primaryEnsStatus',
+} as const
+
+export type EnsEventName = typeof ENS_EVENTS[keyof typeof ENS_EVENTS]
+
+export const getEnsEventName = (eventName: EnsEventName, requestId?: string): string =>
+  requestId ? `${eventName}:${requestId}` : eventName
+
+export interface TargetChain {
+  chainId: number
+  name: string
+  coinType: number
+}
+
+export interface PreflightRequest {
+  label: string
+  project: string
+  chainId: number
+  contractAddress: string
+}
+
+export interface PreflightResult {
+  fullName: string
+  targetCoinType: number
+  status: PreflightStatus
+  currentAddress?: string
+  parentOwned: boolean
+  estimatedTxCount: number
+  steps: string[]
+}
+
+export interface JobTransaction {
+  type: string
+  hash?: string
+  gasUsed?: string
+  effectiveGasPrice?: string
+  gasCostWei?: string
+}
+
+export interface JobResult {
+  id: string
+  status: JobStep
+  label?: string
+  project?: string
+  fullName: string
+  chainId?: number
+  coinType?: number
+  contractAddress?: string
+  transactions: JobTransaction[]
+  totalGasUsed?: string
+  totalCostWei?: string
+  error?: string
+  createdAt?: number
+  completedAt?: number
+}
+
+export interface JobCreateResponse {
+  jobId?: string
+  status: string
+  message?: string
+  fullName?: string
+  error?: string
+}
+
+export interface PrimaryEnsLookupResult {
+  name: string
+  targetCoinType: number
+  verified: boolean
+  status: 'verified' | 'mismatch' | 'unsupported_chain' | 'no_resolver' | 'unresolved' | 'invalid_name'
+  resolvedAddress?: string
+}
+
+export interface ReverseCheckParams {
+  requestId?: string
+  chainId: number
+  contractAddress: string
+  fullName: string
+}
+
+export interface ReverseCheckResult {
+  status: ReverseStatus
+  name: string
+  done: boolean
+  message: string
+}
+
+export interface PrimaryEnsCheckParams {
+  requestId?: string
+  chainId: number
+  contractAddress: string
+}
+
+export interface PrimaryEnsCheckResult {
+  status: PrimaryEnsStatus
+  name: string
+  message: string
+}
+
+export interface RegisterForwardParams extends PreflightRequest {
+  requestId?: string
+}
+
+export const JOB_STEP_LABELS: Record<string, string> = {
+  pending: 'Queued...',
+  checking: 'Checking name availability...',
+  creating_project: 'Creating project subname...',
+  creating_label: 'Creating label subname...',
+  setting_forward: 'Setting forward record...',
+  completed: 'Registration complete!',
+  failed: 'Registration failed',
+}
+
+export const isL1EnsChain = (cid: number): boolean => cid === 1 || (ensSepolia && cid === 11155111)
+
+export const getReverseRegistrar = (cid: number): Hex => {
+  if (ensSepolia && cid === 11155111) return '0xA0a1AbcDAe1a2a4A2EF8e9113Ff0e02DD81DC0C6'
+  if (cid === 1) return ENS_REVERSE_REGISTRAR_L1
+  return ENS_REVERSE_REGISTRAR_L2
+}
+
+export const getChainExplorer = (cid: number | null): { url: string; name: string } =>
+  (cid && CHAIN_EXPLORERS[cid]) || { url: 'https://etherscan.io', name: 'Etherscan' }
+
+export const buildFullName = (label: string, project: string): string =>
+  `${label}.${project}.${PARENT_NAME}`
+
+export const sanitizeLabel = (value: string): string =>
+  value.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '')
+
+export const getDefaultEnsLabel = (contract: DeployedContract): string => {
+  const name = sanitizeLabel(contract.name || contract.contractData?.contract?.name || '')
+  return name || `contract-${contract.address.slice(2, 8).toLowerCase()}`
+}
+
+export const formatEth = (wei: string): string => {
+  const eth = Number(wei) / 1e18
+  return eth < 0.000001 ? '<0.000001' : eth.toFixed(6)
+}
+
+export const friendlyEnsError = (raw: string): string => {
+  if (!raw) return 'An unknown error occurred.'
+  if (/user rejected|user denied (?:transaction|signature)|ACTION_REJECTED/i.test(raw)) {
+    return 'Transaction was rejected in your wallet.'
+  }
+  if (raw.includes('name_not_controlled')) return 'This name exists but is not controlled by the Remix server.'
+  if (raw.includes('taken')) return 'This name is already taken by a different address.'
+  if (raw.includes('parent_not_owned')) return 'The ENS naming service is not available (parent not owned).'
+  if (raw.includes('owner() function')) return 'Reverse naming requires an owner() function on the contract.'
+  if (raw.includes('contract owner')) return 'Only the contract owner can set the reverse name.'
+  if (raw.includes('switch your wallet')) return raw
+  if (raw.includes('No wallet provider')) return raw
+  if (raw.includes('Internal error') || raw.includes('SERVER_ERROR')) {
+    return 'Server transaction failed. Please try again later.'
+  }
+  if (raw.includes('503') || raw.includes('not available')) {
+    return 'The ENS naming service is currently unavailable. Please try again later.'
+  }
+  if (raw.includes('insufficient funds')) return 'Insufficient funds for the transaction.'
+  return raw
+}
+
+const apiBase = (): string => getEnsEndpoint('ensContractNames')
+
+async function readJsonError(response: Response): Promise<string> {
+  const fallback = `Server error (${response.status})`
+  const data = await response.json().catch(() => null)
+  return data?.error || data?.details?.[0]?.message || fallback
+}
+
+export async function fetchEnsNetworks(): Promise<TargetChain[]> {
+  const response = await fetch(`${apiBase()}/networks`)
+  if (!response.ok) throw new Error(`Failed to fetch networks: ${response.status}`)
+  return response.json()
+}
+
+export async function fetchEnsPreflight(params: PreflightRequest): Promise<PreflightResult> {
+  const response = await fetch(`${apiBase()}/preflight`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  })
+
+  if (!response.ok) throw new Error(await readJsonError(response))
+  return response.json()
+}
+
+export async function createEnsJob(params: PreflightRequest): Promise<JobCreateResponse> {
+  const authToken = typeof localStorage !== 'undefined' ? localStorage.getItem('remix_access_token') : null
+
+  const response = await fetch(`${apiBase()}/jobs`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+    },
+    body: JSON.stringify(params),
+  })
+  const data = await response.json().catch(() => null)
+  if (!response.ok) throw new Error(data?.error || `Job creation failed (${response.status})`)
+  return data
+}
+
+export async function fetchEnsJobStatus(jobId: string): Promise<JobResult> {
+  const response = await fetch(`${apiBase()}/jobs/${jobId}`)
+  if (!response.ok) throw new Error(`Job not found (${response.status})`)
+  return response.json()
+}
+
+export async function lookupPrimaryEnsName(params: {
+  name?: string
+  chainId: number
+  contractAddress: string
+}): Promise<PrimaryEnsLookupResult> {
+  const response = await fetch(`${apiBase()}/lookup-primary`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  })
+
+  if (!response.ok) throw new Error(await readJsonError(response))
+  return response.json()
+}
+
+export function looksLikeEnsName(input: string): boolean {
+  const trimmed = input.trim()
+  return trimmed.length > 0 && !trimmed.startsWith('0x') && trimmed.includes('.')
+}
+
+export async function resolveEnsToAddress(name: string, targetChainId = 1): Promise<string | null> {
+  // ENS records always live on mainnet (or Sepolia in test mode).
+  // Uses viem's Universal Resolver which supports CCIP-Read and ENSIP-11 coin types.
+  const ensChain = ensSepolia ? sepolia : mainnet
+  const rpcUrl = ensSepolia
+    ? 'https://shared.eu-central-1.getblock.io/7fbe62b139884d2c9c1616ca0de8b5b2'
+    : 'https://shared.eu-central-1.getblock.io/7e6ea21884124608a04c97748e7f831e'
+  const client = createPublicClient({ chain: ensChain, transport: http(rpcUrl) })
+
+  // For L2 chains, try the ENSIP-11 chain-specific coin type first (0x80000000 | chainId).
+  // Names like storagetest.project.remixonchain.eth carry per-chain records this way.
+  // If nothing is set (e.g. vitalik.eth has no L2 record), fall back to coin type 60 (ETH mainnet).
+  if (!isL1EnsChain(targetChainId)) {
+    const coinType = (0x80000000 | targetChainId) >>> 0
+    const address = await client.getEnsAddress({ name: normalize(name), coinType })
+    if (address) return address
   }
 
-  getSupportedNetworks() {
-    return fetchEnsNetworks()
-  }
-
-  preflight(params: PreflightRequest) {
-    return fetchEnsPreflight(params)
-  }
-
-  getJob(jobId: string) {
-    return fetchEnsJobStatus(jobId)
-  }
-
-  lookupPrimary(params: { name: string; chainId: number; contractAddress: string }) {
-    return lookupPrimaryEnsName(params)
-  }
-
-  cancelOperation(requestId: string) {
-    if (requestId) this.cancelledOperations.add(requestId)
-  }
-
-  async registerForward(params: RegisterForwardParams): Promise<JobResult> {
-    const { requestId = '', label, project, chainId, contractAddress } = params
-    this.cancelledOperations.delete(requestId)
-    this.emitForRequest(ENS_EVENTS.forwardStatus, requestId, { status: 'pending' })
-
-    try {
-      const response = await createEnsJob({ label, project, chainId, contractAddress })
-      const fullName = response.fullName || buildFullName(label, project)
-
-      if (response.status === 'current') {
-        const current: JobResult = {
-          id: '',
-          status: 'completed',
-          fullName,
-          label,
-          project,
-          chainId,
-          contractAddress,
-          transactions: [],
-          totalGasUsed: '0',
-          totalCostWei: '0',
-        }
-        this.emitForRequest(ENS_EVENTS.forwardCompleted, requestId, { job: current })
-        return current
-      }
-
-      if (!response.jobId) throw new Error(response.error || 'ENS registration job was not created.')
-
-      const initialJob: JobResult = {
-        id: response.jobId,
-        status: response.status as JobResult['status'],
-        fullName,
-        label,
-        project,
-        chainId,
-        contractAddress,
-        transactions: [],
-      }
-
-      this.emitForRequest(ENS_EVENTS.forwardStatus, requestId, { job: initialJob, status: initialJob.status })
-      void this.pollForwardJob(response.jobId, requestId)
-
-      return initialJob
-    } catch (error: any) {
-      if (error?.message !== 'Operation canceled') {
-        this.emitForRequest(ENS_EVENTS.forwardFailed, requestId, { error: error?.message || String(error) })
-      }
-      this.cancelledOperations.delete(requestId)
-      throw error
-    }
-  }
-
-  private async pollForwardJob(jobId: string, requestId: string) {
-    let consecutivePollFailures = 0
-    let polling = true
-
-    try {
-      while (polling) {
-        this.throwIfCancelled(requestId)
-        await wait(POLL_INTERVAL)
-        this.throwIfCancelled(requestId)
-
-        let job: JobResult
-        try {
-          job = await fetchEnsJobStatus(jobId)
-          consecutivePollFailures = 0
-        } catch (pollError: any) {
-          consecutivePollFailures += 1
-          if (consecutivePollFailures >= MAX_JOB_POLL_FAILURES) {
-            throw new Error(pollError?.message || 'Could not fetch ENS registration status.')
-          }
-          continue
-        }
-
-        this.emitForRequest(ENS_EVENTS.forwardStatus, requestId, { job, status: job.status })
-
-        if (job.status === 'completed') {
-          polling = false
-          await this.logTerminal('info', `ENS registered: ${job.fullName}`)
-          this.emitForRequest(ENS_EVENTS.forwardCompleted, requestId, { job })
-          return
-        }
-
-        if (job.status === 'failed') {
-          throw new Error(job.error || 'Registration failed.')
-        }
-      }
-    } catch (error: any) {
-      if (error?.message !== 'Operation canceled') {
-        this.emitForRequest(ENS_EVENTS.forwardFailed, requestId, { error: error?.message || String(error) })
-      }
-    } finally {
-      this.cancelledOperations.delete(requestId)
-    }
-  }
-
-  async checkReverseStatus(params: ReverseCheckParams): Promise<ReverseCheckResult> {
-    const { requestId = '', chainId, contractAddress, fullName } = params
-    const result = await this.readReverseStatus(chainId, contractAddress, fullName)
-    this.emitForRequest(ENS_EVENTS.reverseStatus, requestId, { result })
-    return result
-  }
-
-  async checkPrimaryEnsName(params: PrimaryEnsCheckParams): Promise<PrimaryEnsCheckResult> {
-    const { requestId = '', chainId, contractAddress } = params
-    this.emitForRequest(ENS_EVENTS.primaryEnsStatus, requestId, { result: { status: 'checking', name: '', message: '' } })
-
-    const provider = await this.getWalletProvider()
-    if (!provider) {
-      const result: PrimaryEnsCheckResult = { status: 'unavailable', name: '', message: '' }
-      this.emitForRequest(ENS_EVENTS.primaryEnsStatus, requestId, { result })
-      return result
-    }
-
-    try {
-      const publicClient = createPublicClient({ transport: custom(provider) })
-      const currentChainId = await publicClient.getChainId()
-      if (currentChainId !== chainId) {
-        const result: PrimaryEnsCheckResult = { status: 'unavailable', name: '', message: '' }
-        this.emitForRequest(ENS_EVENTS.primaryEnsStatus, requestId, { result })
-        return result
-      }
-
-      const candidate = await this.readReverseName(publicClient, chainId, contractAddress)
-
-      if (!candidate) {
-        const result: PrimaryEnsCheckResult = { status: 'unverified', name: '', message: '' }
-        this.emitForRequest(ENS_EVENTS.primaryEnsStatus, requestId, { result })
-        return result
-      }
-
-      const lookup = await lookupPrimaryEnsName({ name: candidate, chainId, contractAddress })
-      const result: PrimaryEnsCheckResult = lookup.verified
-        ? { status: 'verified', name: lookup.name, message: 'Primary ENS verified by reverse and forward records.' }
-        : { status: 'unverified', name: candidate, message: 'Reverse name found, but its forward record does not point to this address.' }
-
-      this.emitForRequest(ENS_EVENTS.primaryEnsStatus, requestId, { result })
-      return result
-    } catch {
-      const result: PrimaryEnsCheckResult = { status: 'unavailable', name: '', message: '' }
-      this.emitForRequest(ENS_EVENTS.primaryEnsStatus, requestId, { result })
-      return result
-    }
-  }
-
-  async setReverse(params: ReverseCheckParams): Promise<ReverseCheckResult> {
-    const { requestId = '' } = params
-    this.cancelledOperations.delete(requestId)
-    this.emitForRequest(ENS_EVENTS.reverseStatus, requestId, { message: 'Connecting wallet...' })
-    void this.executeSetReverse(params)
-
-    return {
-      status: 'checking',
-      name: '',
-      done: false,
-      message: 'Connecting wallet...',
-    }
-  }
-
-  private async executeSetReverse(params: ReverseCheckParams): Promise<void> {
-    const { requestId = '', chainId, contractAddress, fullName } = params
-    this.emitForRequest(ENS_EVENTS.reverseStatus, requestId, { message: 'Connecting wallet...' })
-
-    try {
-      this.throwIfCancelled(requestId)
-      const provider = await this.getWalletProvider()
-      if (!provider) throw new Error('No wallet provider found. Please install MetaMask.')
-
-      const walletClient = createWalletClient({ transport: custom(provider) })
-      const publicClient = createPublicClient({ transport: custom(provider) })
-
-      this.throwIfCancelled(requestId)
-      const currentChainId = await publicClient.getChainId()
-      await this.logTerminal('info', `[ENS-Reverse] Chain: ${currentChainId}, expected: ${chainId}`)
-      if (currentChainId !== chainId) {
-        throw new Error(`Please switch your wallet to ${SUPPORTED_CHAINS.get(chainId)} (chain ID ${chainId}). Current: ${currentChainId}`)
-      }
-
-      this.throwIfCancelled(requestId)
-      const [account] = await walletClient.requestAddresses()
-      await this.logTerminal('info', `[ENS-Reverse] Account: ${account}`)
-
-      this.emitForRequest(ENS_EVENTS.reverseStatus, requestId, { message: 'Verifying contract ownership...' })
-      const owner = await this.readOwner(publicClient, contractAddress)
-      await this.logTerminal('info', `[ENS-Reverse] Contract owner: ${owner}, account: ${account}`)
-
-      if (owner.toLowerCase() !== account.toLowerCase()) {
-        throw new Error(`Reverse can only be set by the contract owner.\nowner(): ${owner}\nYour address: ${account}`)
-      }
-
-      const registrar = getReverseRegistrar(chainId)
-      const isL1 = isL1EnsChain(chainId)
-      const abi = isL1 ? REVERSE_REGISTRAR_ABI_L1 : REVERSE_REGISTRAR_ABI_L2
-      const resolver = isL1 ? await publicClient.readContract({
-        address: registrar,
-        abi: REVERSE_REGISTRAR_ABI_L1,
-        functionName: 'defaultResolver',
-      }) : undefined
-      const args = isL1
-        ? [contractAddress as Hex, account, resolver, fullName]
-        : [contractAddress as Hex, fullName]
-
-      await this.logTerminal('info', `[ENS-Reverse] Registrar: ${registrar}, L1: ${isL1}`)
-      await this.logTerminal('info', `[ENS-Reverse] Args: ${JSON.stringify(args)}`)
-
-      this.emitForRequest(ENS_EVENTS.reverseStatus, requestId, { message: 'Simulating transaction...' })
-      try {
-        await publicClient.simulateContract({
-          address: registrar,
-          abi: abi as any,
-          functionName: 'setNameForAddr',
-          args: args as any,
-          account,
-        })
-        await this.logTerminal('info', '[ENS-Reverse] Simulation passed')
-      } catch (simulationError: any) {
-        const reason = simulationError.shortMessage || simulationError.message
-        await this.logTerminal('error', `[ENS-Reverse] Simulation failed: ${reason}`)
-        if (simulationError.data) {
-          await this.logTerminal('error', `[ENS-Reverse] Revert data: ${JSON.stringify(simulationError.data)}`)
-        }
-        throw new Error(`Transaction would fail: ${reason}`)
-      }
-
-      const gas = await publicClient.estimateContractGas({
-        address: registrar,
-        abi: abi as any,
-        functionName: 'setNameForAddr',
-        args: args as any,
-        account,
-      })
-      this.emitForRequest(ENS_EVENTS.reverseStatus, requestId, { message: 'Confirm the transaction in your wallet...' })
-      this.throwIfCancelled(requestId)
-      const tx = await walletClient.writeContract({
-        chain: null,
-        address: registrar,
-        abi: abi as any,
-        functionName: 'setNameForAddr',
-        args: args as any,
-        account,
-        gas: gas * 120n / 100n,
-      })
-      await this.logTerminal('info', `[ENS-Reverse] Tx submitted: ${tx}`)
-
-      this.emitForRequest(ENS_EVENTS.reverseStatus, requestId, { message: 'Waiting for transaction confirmation...' })
-      const receipt = await publicClient.waitForTransactionReceipt({ hash: tx, timeout: 120_000 })
-      await this.logTerminal('info', `[ENS-Reverse] Tx confirmed. Status: ${receipt.status}, block: ${receipt.blockNumber}, gas: ${receipt.gasUsed}`)
-
-      if (receipt.status === 'reverted') throw new Error(`Transaction reverted on-chain (tx: ${tx})`)
-
-      await this.logTerminal('info', `Reverse: ${contractAddress} -> ${fullName} (on ${SUPPORTED_CHAINS.get(chainId)})`)
-
-      const result: ReverseCheckResult = {
-        status: 'set',
-        name: fullName,
-        done: true,
-        message: 'Reverse record set.',
-      }
-      this.throwIfCancelled(requestId)
-      this.emitForRequest(ENS_EVENTS.reverseCompleted, requestId, { result })
-    } catch (error: any) {
-      if (error?.message === 'Operation canceled') return
-      const message = error?.shortMessage || error?.message || String(error)
-      this.emitForRequest(ENS_EVENTS.reverseFailed, requestId, { error: message })
-      await this.logTerminal('error', `[ENS-Reverse] ERROR: ${message}`)
-      if (error?.cause) await this.logTerminal('error', `[ENS-Reverse] Cause: ${this.safeJson(error.cause)}`)
-    } finally {
-      this.cancelledOperations.delete(requestId)
-    }
-  }
-
-  private async readReverseStatus(chainId: number, contractAddress: string, fullName: string): Promise<ReverseCheckResult> {
-    const provider = await this.getWalletProvider()
-    if (!provider) {
-      return {
-        status: 'unavailable',
-        name: '',
-        done: false,
-        message: 'Connect a wallet to check the reverse record.',
-      }
-    }
-
-    try {
-      const publicClient = createPublicClient({ transport: custom(provider) })
-      const currentChainId = await publicClient.getChainId()
-
-      if (currentChainId !== chainId) {
-        return {
-          status: 'wrong_chain',
-          name: '',
-          done: false,
-          message: `Switch your wallet to ${SUPPORTED_CHAINS.get(chainId)} to check the reverse record.`,
-        }
-      }
-
-      const currentName = await this.readReverseName(publicClient, chainId, contractAddress)
-
-      if (currentName.toLowerCase() === fullName.toLowerCase()) {
-        return {
-          status: 'set',
-          name: currentName,
-          done: true,
-          message: 'Reverse record is already set.',
-        }
-      }
-
-      return {
-        status: 'not_set',
-        name: currentName,
-        done: false,
-        message: currentName ? `Reverse currently points to ${currentName}.` : 'Reverse is not set yet.',
-      }
-    } catch {
-      return {
-        status: 'unavailable',
-        name: '',
-        done: false,
-        message: 'Reverse status could not be checked from the current wallet.',
-      }
-    }
-  }
-
-  private async readReverseName(publicClient: any, chainId: number, contractAddress: string): Promise<string> {
-    if (!isL1EnsChain(chainId)) {
-      const name = await publicClient.readContract({
-        address: getReverseRegistrar(chainId),
-        abi: REVERSE_REGISTRAR_READ_ABI,
-        functionName: 'nameForAddr',
-        args: [contractAddress as Hex],
-      })
-      return typeof name === 'string' ? name.trim() : ''
-    }
-
-    const lookup = await lookupPrimaryEnsName({ chainId, contractAddress })
-    return lookup.verified ? lookup.name : ''
-  }
-
-  private async readOwner(publicClient: any, contractAddress: string): Promise<string> {
-    try {
-      return await publicClient.readContract({
-        address: contractAddress as Hex,
-        abi: OWNABLE_ABI,
-        functionName: 'owner',
-        args: [],
-      }) as string
-    } catch {
-      throw new Error('Reverse naming requires an owner() function on the contract.')
-    }
-  }
-
-  private throwIfCancelled(requestId: string) {
-    if (requestId && this.cancelledOperations.has(requestId)) {
-      throw new Error('Operation canceled')
-    }
-  }
-
-  private async getWalletProvider(): Promise<any> {
-    try {
-      const currentEnv = await this.call('blockchain' as any, 'getProviderObject')
-      if (currentEnv?.config?.isVM || currentEnv?.name?.startsWith('vm-')) return null
-      return currentEnv?.provider || null
-    } catch {
-      return null
-    }
-  }
-
-  private emitForRequest(eventName: EnsEventName, requestId: string, payload: Record<string, any>) {
-    const nextPayload = { requestId, ...payload }
-    const scopedEventName = getEnsEventName(eventName, requestId)
-    this.emit(scopedEventName as any, nextPayload)
-    if (scopedEventName !== eventName) this.emit(eventName as any, nextPayload)
-  }
-
-  private async logTerminal(type: 'info' | 'error', value: string) {
-    try {
-      await this.call('terminal', 'log', { type, value })
-    } catch {
-      // Terminal may not be active in tests or embedded hosts.
-    }
-  }
-
-  private safeJson(value: any): string {
-    try {
-      return JSON.stringify(value)
-    } catch {
-      return String(value)
-    }
-  }
+  const address = await client.getEnsAddress({ name: normalize(name), coinType: 60 })
+  return address ?? null
 }
