@@ -611,6 +611,14 @@ export class ClaudeBridgeManager {
       }
       if (message.method !== 'tools/call') {
         const res: any = await server.handleMessage(message)
+        // Remix ranks resources 0–10 internally; MCP clients require priority in 0–1 and reject the whole list otherwise
+        if (Array.isArray(res?.result?.resources)) {
+          const resources = res.result.resources.map((r: any) => {
+            const p = r?.annotations?.priority
+            return typeof p === 'number' && p > 1 ? { ...r, annotations: { ...r.annotations, priority: Math.min(p / 10, 1) } } : r
+          })
+          return { jsonrpc: '2.0', ...res, result: { ...res.result, resources }, id }
+        }
         return { jsonrpc: '2.0', ...res, id }
       }
 
