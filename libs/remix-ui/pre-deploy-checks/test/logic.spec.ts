@@ -589,7 +589,33 @@ describe('AI security check', () => {
       ai: { status: 'passed', at: 2, origin: 'panel', contentHash: 'h1' }
     } } as any
     const lines = toolLines({ state, findings: [], toggles: { ...DEFAULT_TOGGLES, analysis: false, slither: false, ai: true, flatten: false }, runningStep: null })
-    assert.deepStrictEqual(lines, [{ tools: ['ai'], kind: 'clear' }])
+    assert.deepStrictEqual(lines, [{ tools: ['ai'], kind: 'clear', note: '' }])
+    state.steps.ai.data = { answer: { Answer: 'No', Model: 'deepseek/deepseek-v4.1-flash-1017' } }
+    const named = toolLines({ state, findings: [], toggles: { ...DEFAULT_TOGGLES, analysis: false, slither: false, ai: true, flatten: false }, runningStep: null })
+    assert.strictEqual(named[0].note, '(checked by deepseek/deepseek-v4.1-flash-1017)')
+  })
+
+  it('takes severity from each finding, not from the Yes/No answer', () => {
+    const findings = aiFindings({
+      Answer: 'Yes',
+      Reason: ['external call before the balance update, guarded by nonReentrant'],
+      Findings: [
+        { title: 'External call before state update', severity: 'high', exploitable: false, location: 'withdraw' },
+        { title: 'Mint cap bypass via _safeMint re-entry', severity: 'high', exploitable: true, location: 'mint' }
+      ],
+      Model: 'anthropic/claude-sonnet-5.5'
+    }, FILE)
+    assert.deepStrictEqual(findings.map((f) => f.severity), ['info', 'high'])
+    assert.strictEqual(findings[0].title, 'External call before state update (withdraw)')
+    assert.ok(findings[0].message.includes('not exploitable'))
+    assert.strictEqual(findings[1].nativeSeverity, 'high · anthropic/claude-sonnet-5.5')
+  })
+
+  it('keeps the remarks of a "No" answer as info', () => {
+    const findings = aiFindings({ Answer: 'No', Reason: ['_safeMint calls onERC721Received before the mint counter is updated'] }, FILE)
+    assert.strictEqual(findings.length, 1)
+    assert.strictEqual(findings[0].severity, 'info')
+    assert.strictEqual(findings[0].message, '_safeMint calls onERC721Received before the mint counter is updated')
   })
 })
 

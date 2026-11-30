@@ -844,6 +844,8 @@ export function selectChatNotice(snap: AssistantSnapshot): ChatNotice | null {
   case 'STREAM_ERROR':
   case 'INTERNAL_ERROR':
   case 'SERVICE_NOT_CONFIGURED':
+  case 'PERMISSIONS_UNAVAILABLE':
+  case 'AGENT_UNAVAILABLE':
     return {
       severity: 'error',
       code: err.code,
@@ -890,6 +892,14 @@ export function selectChatNotice(snap: AssistantSnapshot): ChatNotice | null {
       title: 'Invalid input',
       message: err.message || 'Check the Figma input and try again.',
       actionable: true
+    }
+  case 'SESSION_EXPIRED':
+    return {
+      severity: 'warning',
+      code: err.code,
+      title: 'Session expired',
+      message: err.message || 'Your session has expired. Please sign in again.',
+      actionable: false
     }
   case 'EMAIL_NOT_VERIFIED':
     // gate didn't fire (e.g. plan-manager declined to open) — still tell the user.

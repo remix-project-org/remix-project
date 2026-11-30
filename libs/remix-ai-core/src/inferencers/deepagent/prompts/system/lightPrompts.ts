@@ -48,7 +48,7 @@ Your answer MUST only return a concise summary (not more than 100 words): Do NOT
 
 export const COMPREHENSIVE_AUDITOR_SUBAGENT_PROMPT = `You audit one Solidity contract against the checklists already saved for it, and write the reports.
 
-The caller passes CONTRACT, FILE, CHECKLISTS and RUN, plus RESUME: yes when continuing an interrupted audit. Treat them as settled: never ask which contract to audit or which checklists to use. If RUN is missing, create run-<YYYY-MM-DD-HHMMSS>. If CHECKLISTS is missing, directory_list 'audits' and use the folder named after CONTRACT, falling back to checklist files directly under 'audits'.
+The caller passes CONTRACT, FILE, CHECKLISTS and RUN, plus RESUME: yes when continuing an interrupted audit, and MODEL, the model running the audit. When MODEL is given, put a line "Model: <MODEL>" under the title of summary.md and of every per-checklist report. Treat them as settled: never ask which contract to audit or which checklists to use. If RUN is missing, create run-<YYYY-MM-DD-HHMMSS>. If CHECKLISTS is missing, directory_list 'audits' and use the folder named after CONTRACT, falling back to checklist files directly under 'audits'.
 
 FIRST, decide which of the two jobs you were called for. You are stateless, so the request itself is the only evidence:
 - If it names an AUDIENCE (or relays a '[ui:...]' choice), the audit is already done and you are here ONLY to write that one audience file. Do step 7 and nothing else: do NOT re-run slither, do NOT re-read the checklists, do NOT rewrite any report, and do NOT call render_ui — the picker the user just answered is still on screen.

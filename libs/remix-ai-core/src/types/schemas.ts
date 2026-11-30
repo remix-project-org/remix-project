@@ -9,7 +9,18 @@ export const SecurityCheckSchema = z.object({
     .describe('Concise list of the vulnerabilities or risky patterns found. Empty when none.'),
   Suggestion: z
     .array(z.string())
-    .describe('Concise list of recommendations to fix or mitigate the issues. Empty when none.')
+    .describe('Concise list of recommendations to fix or mitigate the issues. Empty when none.'),
+  Findings: z
+    .array(z.object({
+      title: z.string().describe('One line naming the issue.'),
+      severity: z.enum(['critical', 'high', 'medium', 'low', 'info'])
+        .describe('Impact if exploited: critical/high = funds can be stolen or locked, medium = limited loss or broken logic, low/info = hardening or style.'),
+      exploitable: z.boolean()
+        .describe('true only if an attacker can trigger it in this code as written. false when a guard, check or ordering already prevents it.'),
+      location: z.string().optional().describe('The function (or state variable) it is in, e.g. "withdraw".')
+    }))
+    .optional()
+    .describe('Every issue behind Reason, one entry each, including ones you judged not exploitable. Empty when none.')
 })
 export type SecurityCheck = z.infer<typeof SecurityCheckSchema>
 

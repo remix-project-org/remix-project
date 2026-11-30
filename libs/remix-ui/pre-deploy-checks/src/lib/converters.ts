@@ -1,5 +1,5 @@
 import { aiIsVulnerable, remixModuleKey, remixSeverity, slitherNativeSeverity, slitherSeverity, solhintSeverity } from './severity'
-import { Position, Range, RawFinding } from './types'
+import { Position, Range, RawFinding, Severity } from './types'
 
 /** Converts a solc byte offset into a 0-based line/column in `content`. */
 export function offsetToPosition (content: string, byteOffset: number): Position {
@@ -234,15 +234,60 @@ export function slitherFindings (report: SlitherReport): RawFinding[] {
   })
 }
 
+export interface AiSecurityFinding {
+  title: string
+  severity: 'critical' | 'high' | 'medium' | 'low' | 'info'
+  exploitable: boolean
+  location?: string
+}
+
 export interface AiSecurityAnswer {
   Answer: string
   Reason?: string[]
   Suggestion?: string[] | string
+  Findings?: AiSecurityFinding[]
+  /** the model that answered */
+  Model?: string
 }
 
+const AI_SEVERITY: Record<AiSecurityFinding['severity'], Severity> = { critical: 'high', high: 'high', medium: 'medium', low: 'low', info: 'info' }
+
+/** The tag shown next to an AI finding: its own wording, plus the model that answered. */
+function aiTag (wording: string, model?: string): string {
+  return model ? `${wording} · ${model}` : wording
+}
+
+/**
+ * Severity comes from each finding, not from the Yes/No answer: a "Yes" whose issues are all
+ * guarded is a note, and a "No" still shows the remarks the model made.
+ */
 export function aiFindings (answer: AiSecurityAnswer, file: string): RawFinding[] {
-  if (!answer || !aiIsVulnerable(answer.Answer)) return []
+  if (!answer) return []
+  const structured = (answer.Findings || []).filter((f) => f && f.title && f.title.trim())
+  if (structured.length) {
+    return structured.map((f) => ({
+      source: 'ai',
+      // an issue the model itself calls unexploitable is a note, whatever it rated it
+      severity: f.exploitable ? (AI_SEVERITY[f.severity] || 'medium') : 'info',
+      title: f.location ? `${f.title} (${f.location})` : f.title,
+      message: f.exploitable ? f.title : `${f.title}\n\nRemixAI judged this not exploitable in the code as written.`,
+      file,
+      nativeSeverity: aiTag(f.exploitable ? f.severity : `${f.severity}, not exploitable`, answer.Model)
+    }))
+  }
+
+  // answers without per-issue findings (older model output, the free-text fallback)
   const list = (items: string[]) => items.filter(Boolean).map((item) => `• ${item}`).join('\n')
+  if (!aiIsVulnerable(answer.Answer)) {
+    return (answer.Reason || []).filter((reason) => reason && reason.trim()).map((reason) => ({
+      source: 'ai',
+      severity: 'info',
+      title: 'RemixAI remark',
+      message: reason.trim(),
+      file,
+      nativeSeverity: aiTag(answer.Answer, answer.Model)
+    }))
+  }
   const reasons = list(answer.Reason || [])
   const suggestions = list(Array.isArray(answer.Suggestion) ? answer.Suggestion : [answer.Suggestion])
   return [{
@@ -254,7 +299,7 @@ export function aiFindings (answer: AiSecurityAnswer, file: string): RawFinding[
       suggestions && `Suggestions:\n${suggestions}`
     ].filter(Boolean).join('\n\n'),
     file,
-    nativeSeverity: answer.Answer
+    nativeSeverity: aiTag(answer.Answer, answer.Model)
   }]
 }
 
