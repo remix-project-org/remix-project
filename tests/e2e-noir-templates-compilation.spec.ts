@@ -9,14 +9,14 @@ interface NoirTemplateConfig {
 }
 
 // Indices are 0-based within the "Noir ZKP" category in helpers.tsx:
-// 0: multNr, 1: stealthDropNr, 2: rangeProofNr, 3: votingNr,
-// 4: sudokuNr (recursiveNr is commented out so indices shift)
+// 0: multNr, 1: rangeProofNr, 2: votingNr, 3: sudokuNr
+// (stealthDropNr and recursiveNr are commented out so indices shift)
 const NOIR_TEMPLATES: NoirTemplateConfig[] = [
-  { templateValue: 'rangeProofNr',  cardDataId: 'template-card-rangeProofNr-2',  displayName: 'Range Proof' },
-  { templateValue: 'votingNr',      cardDataId: 'template-card-votingNr-3',      displayName: 'Anonymous Voting' },
-  // { templateValue: 'recursiveNr',   cardDataId: 'template-card-recursiveNr-4',   displayName: 'Recursive Proof' },
-  { templateValue: 'sudokuNr',      cardDataId: 'template-card-sudokuNr-4',      displayName: 'ZK Sudoku' },
-  // { templateValue: 'zkKYCNr',       cardDataId: 'template-card-zkKYCNr-6',       displayName: 'ZK KYC' },
+  { templateValue: 'rangeProofNr',  cardDataId: 'template-card-rangeProofNr-1',  displayName: 'Range Proof' },
+  { templateValue: 'votingNr',      cardDataId: 'template-card-votingNr-2',      displayName: 'Anonymous Voting' },
+  // { templateValue: 'recursiveNr',   cardDataId: 'template-card-recursiveNr-3',   displayName: 'Recursive Proof' },
+  { templateValue: 'sudokuNr',      cardDataId: 'template-card-sudokuNr-3',      displayName: 'ZK Sudoku' },
+  // { templateValue: 'zkKYCNr',       cardDataId: 'template-card-zkKYCNr-4',       displayName: 'ZK KYC' },
 ]
 
 async function loadIde(page: Page) {
