@@ -523,7 +523,7 @@ export class RemixAppManager extends BaseRemixAppManager {
     this.call('filePanel', 'registerContextMenuItem', {
       id: 'arkivNetwork',
       name: 'shareFile',
-      label: 'Share File with Arkiv',
+      label: 'Save file to Arkiv',
       type: ['file'],
       extension: [],
       path: [],
