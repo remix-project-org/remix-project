@@ -385,12 +385,23 @@ export class ArkivNetworkPlugin extends Plugin {
       const entity = await (this as any).call('arkivBasic', 'getEntity', entityKey)
 
       if (entity && entity.payload) {
-        // Regular entity - decode the payload
-        const content = new TextDecoder().decode(hexToBytes(entity.payload))
-        return {
-          content,
-          contentType: entity.contentType,
-          isChunked: false,
+        const decoded = new TextDecoder().decode(hexToBytes(entity.payload))
+
+        // If the payload is a chunked manifest, fall through to downloadChunkedFile
+        let isChunkedManifest = false
+        try {
+          const manifest = JSON.parse(decoded)
+          if (manifest && typeof manifest.chunkCount === 'number' && Array.isArray(manifest.chunks)) {
+            isChunkedManifest = true
+          }
+        } catch { /* not JSON — treat as regular content */ }
+
+        if (!isChunkedManifest) {
+          return {
+            content: decoded,
+            contentType: entity.contentType,
+            isChunked: false,
+          }
         }
       }
     } catch (e) {
