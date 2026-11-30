@@ -126,7 +126,8 @@ export function toolLines ({ state, toggles, runningStep }: VerdictInput): ToolL
     } else if (id === 'analysis' && step.data?.solhintError) {
       lines.push({ tools: ['solhint'], kind: 'failed', note: step.data.solhintError })
     } else if (id === 'ai' && step.status === 'passed') {
-      lines.push({ tools, kind: 'clear' })
+      const model = step.data?.answer?.Model
+      lines.push({ tools, kind: 'clear', note: model ? `(checked by ${model})` : '' })
     }
   }
   return lines

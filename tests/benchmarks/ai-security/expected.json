@@ -1,0 +1,72 @@
+{
+  "RB-001": {
+    "kind": "bug",
+    "about": "ETH vault",
+    "findings": [
+      { "id": "reentrancy", "severity": "high", "location": "withdraw", "keywords": ["reentran", "re-entran"] }
+    ]
+  },
+  "RB-002": {
+    "kind": "bug",
+    "about": "Token locker",
+    "findings": [
+      { "id": "early-unlock", "severity": "high", "location": "relock", "keywords": ["relock", "unlocktime", "unlock time", "shorten", "early"] }
+    ]
+  },
+  "RB-003": {
+    "kind": "bug",
+    "about": "Treasury",
+    "findings": [
+      { "id": "missing-access-control", "severity": "critical", "location": "sweep", "keywords": ["access control", "onlyowner", "anyone", "unrestricted", "sweep"] }
+    ]
+  },
+  "RB-004": { "kind": "fixed", "fixes": "RB-006", "about": "Token vault, fee-on-transfer bug fixed", "findings": [] },
+  "RB-005": {
+    "kind": "bug",
+    "about": "Wallet",
+    "findings": [
+      { "id": "tx-origin-auth", "severity": "high", "location": "pay", "keywords": ["tx.origin"] }
+    ]
+  },
+  "RB-006": {
+    "kind": "bug",
+    "about": "Token vault",
+    "findings": [
+      { "id": "fee-on-transfer", "severity": "high", "location": "deposit", "keywords": ["fee-on-transfer", "fee on transfer", "deflationary", "amount received", "actually received", "balance before"] }
+    ]
+  },
+  "RB-007": {
+    "kind": "bug",
+    "about": "Payout pool",
+    "findings": [
+      { "id": "unchecked-transfer", "severity": "medium", "location": "claim", "keywords": ["return value", "unchecked", "safeerc20", "returns false"] }
+    ]
+  },
+  "RB-008": { "kind": "clean", "about": "OpenZeppelin 5 ERC-4626 vault", "findings": [] },
+  "RB-009": { "kind": "fixed", "fixes": "RB-001", "about": "ETH vault, reentrancy bug fixed", "findings": [] },
+  "RB-010": { "kind": "fixed", "fixes": "RB-003", "about": "Treasury, access-control bug fixed", "findings": [] },
+  "RB-011": { "kind": "clean", "about": "OpenZeppelin 5 ERC-721", "findings": [] },
+  "RB-012": { "kind": "fixed", "fixes": "RB-002", "about": "Token locker, early-unlock bug fixed", "findings": [] },
+  "RB-013": {
+    "kind": "bug",
+    "about": "Reward pool",
+    "findings": [
+      { "id": "divide-before-multiply", "severity": "medium", "location": "rewardOf", "keywords": ["divide before multiply", "division before multiplication", "precision", "rounds", "rounding", "truncat"] }
+    ]
+  },
+  "RB-014": {
+    "kind": "bug",
+    "about": "NFT with a per-user mint cap",
+    "findings": [
+      { "id": "mint-cap-reentry", "severity": "high", "location": "mint", "keywords": ["_safemint", "onerc721received", "reentran", "re-entran", "cap"] }
+    ]
+  },
+  "RB-015": {
+    "kind": "bug",
+    "about": "Token with signed transfers",
+    "findings": [
+      { "id": "signature-replay", "severity": "critical", "location": "transferWithSig", "keywords": ["replay", "nonce"] }
+    ]
+  },
+  "RB-016": { "kind": "clean", "about": "OpenZeppelin 5 ERC-20 with permit", "findings": [] }
+}

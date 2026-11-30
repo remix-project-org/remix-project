@@ -828,6 +828,11 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
       await say(`\`${matchTarget}\` did not compile — ${compiled.reason}. Continuing with a source-level audit; Slither and anything else needing artifacts will not be available.`)
       finalInstruction = `${instruction}\n\nNote: this contract failed to compile (${compiled.reason}). Slither and any other artifact-based tooling will return nothing — do NOT read an empty result as "no issues found". Review the source directly and say plainly in your report which checks could not be run.`
     }
+    // The reports name the model that wrote them, so a reader can tell runs apart.
+    try {
+      const modelId = await plugin?.call('remixAI', 'getSelectedModel')
+      if (modelId) finalInstruction = `${finalInstruction}\n\nMODEL: ${modelId}`
+    } catch (e) { /* no selection to report */ }
 
     try {
       await plugin?.call('remixaiassistant', 'chatPipe', finalInstruction, false, {

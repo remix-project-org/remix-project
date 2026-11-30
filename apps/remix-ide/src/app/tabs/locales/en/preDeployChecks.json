@@ -49,7 +49,7 @@
   "preDeployChecks.toolLine.stale": "{tools}: ran on an earlier version",
   "preDeployChecks.toolLine.failed": "{tools} failed: {note}",
   "preDeployChecks.toolLine.skipped": "{tools} didn't run: {note}",
-  "preDeployChecks.toolLine.clear": "{tools}: no major vulnerability found",
+  "preDeployChecks.toolLine.clear": "{tools}: no major vulnerability found {note}",
   "preDeployChecks.toolLine.skipped.sign-in": "{tools} didn't run: needs RemixAI sign-in",
   "preDeployChecks.action.openRemixAI": "Open RemixAI",
   "preDeployChecks.action.fullSecurityAudit": "Full security audit",

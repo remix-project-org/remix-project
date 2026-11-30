@@ -22,6 +22,11 @@ export class DeepAgentManager {
   private deferredReinit: Promise<void> | null = null
   private enablePromise: Promise<void> | null = null
   private pendingHistoryMessages: Array<{ role: 'user' | 'assistant'; content: string }> | null = null
+  // Set when building the agent failed, as opposed to the user turning it off.
+  // A failed build clears deepAgentEnabled, and nothing used to turn it back
+  // on, so one transient error (permissions blip, network) sent every later
+  // turn to the remote route for the rest of the session.
+  private buildFailed = false
 
   constructor(deps: DeepAgentManagerDeps) {
     this.deps = deps
@@ -49,6 +54,26 @@ export class DeepAgentManager {
         // downstream).
       }
     }
+  }
+
+  markBuildFailed(): void {
+    this.buildFailed = true
+  }
+
+  /**
+   * Settle any pending rebuild, then retry a build that failed earlier.
+   * Resolves to whether an agent is ready for the next turn.
+   */
+  async ensureReady(): Promise<boolean> {
+    await this.awaitReady()
+    const plugin = this.deps.plugin
+    if (!plugin.deepAgentInferencer && this.buildFailed && plugin.remixMCPServer) {
+      remixAILogger.log('[DeepAgentManager] ensureReady: retrying a failed DeepAgent build')
+      try {
+        await this.enable()
+      } catch { /* logged by doEnable() */ }
+    }
+    return !!(plugin.deepAgentEnabled && plugin.deepAgentInferencer)
   }
 
   /**
@@ -146,6 +171,7 @@ export class DeepAgentManager {
       this.deps.setupDeepAgentEventListeners()
 
       plugin.deepAgentEnabled = true
+      this.buildFailed = false
 
       ;(plugin as any).traceDeepAgentLifecycle?.('manager.enable:success', 'DeepAgentInferencer constructed + initialized', {
         provider: plugin.selectedModel?.provider,
@@ -167,6 +193,7 @@ export class DeepAgentManager {
       remixAILogger.error('[RemixAI Plugin] Failed to enable DeepAgent:', error)
       plugin.deepAgentEnabled = false
       plugin.deepAgentInferencer = null
+      this.buildFailed = true
       ;(plugin as any).traceDeepAgentLifecycle?.('manager.enable:failed', 'caught error inside DeepAgentManager.enable()', {
         errorMessage: (error as any)?.message,
         errorStack: ((error as any)?.stack || '').split('\n').slice(0, 8).join('\n')
@@ -189,6 +216,7 @@ export class DeepAgentManager {
 
     plugin.deepAgentEnabled = false
     plugin.deepAgentInferencer = null
+    this.buildFailed = false
 
     ;(plugin as any).traceDeepAgentLifecycle?.('manager.disable', 'DeepAgentManager.disable() called', {})
     ;(plugin as any).publishRouteStatus?.()
@@ -361,6 +389,7 @@ export class DeepAgentManager {
         )
         await plugin.deepAgentInferencer.initialize()
         plugin.deepAgentEnabled = true
+        this.buildFailed = false
 
         ;(plugin as any).traceDeepAgentLifecycle?.('manager.reinitialize:success', 'DeepAgent reinitialized', {
           provider: plugin.selectedModel?.provider,
@@ -390,6 +419,7 @@ export class DeepAgentManager {
         console.error('[DeepAgentManager] doReinitialize: caught error', error)
         plugin.deepAgentEnabled = false
         plugin.deepAgentInferencer = null
+        this.buildFailed = true
         ;(plugin as any).traceDeepAgentLifecycle?.('manager.reinitialize:failed', 'caught error inside DeepAgentManager.reinitialize()', {
           errorMessage: (error as any)?.message,
           errorStack: ((error as any)?.stack || '').split('\n').slice(0, 8).join('\n')

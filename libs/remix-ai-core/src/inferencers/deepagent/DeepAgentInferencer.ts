@@ -95,6 +95,8 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
   private streamEventHandler: StreamEventHandler
   /** Last model reported to the UI; `auto` can change it between requests. */
   private lastReportedModel: string | null = null
+  /** The model that served the latest request, deduped or not. */
+  private lastServedModel: string | null = null
   private userApiKeys?: IUserApiKeyConfig
   // Conversation history to seed into the agent on the next answer() call.
   // Used after a cancel-and-reinitialize so the brand-new LangGraph thread
@@ -217,6 +219,7 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
     // The OpenRouter transport reports the model that actually served each
     // request — the only way to know what `auto` picked.
     setResolvedModelListener(model => {
+      this.lastServedModel = model
       if (model === this.lastReportedModel) return
       this.lastReportedModel = model
       this.event.emit('onModelUsed', { model, threadId: this.sessionThreadId })
@@ -606,9 +609,11 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
             new SystemMessage(REMIX_DEEPAGENT_SYSTEM_PROMPT + '\n\n' + SECURITY_ANALYSIS_PROMPT),
             new HumanMessage(prompt)
           ]
-          const result = await generateStructured(this.model, SecurityCheckSchema, structuredMessages, { name: 'security_check' })
+          this.lastServedModel = null
+          const result = await generateStructured(await this.pinnedModel(), SecurityCheckSchema, structuredMessages, { name: 'security_check' })
           this.event.emit('onInferenceDone')
-          return JSON.stringify(result)
+          // Name the model that answered, so the result can say who checked it.
+          return JSON.stringify({ ...result, Model: this.lastServedModel || this.modelSelection.modelId })
         } catch (structuredError) {
           remixAILogger.warn('[DeepAgentInferencer] structured vulnerability_check failed, falling back to agent run', structuredError)
         }
@@ -700,7 +705,16 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
     if (systemPrompt) messages.push(new SystemMessage(systemPrompt))
     messages.push(new HumanMessage(prompt))
 
-    return await generateStructured(this.model, schema, messages, { maxRepairs: 1, ...opts })
+    return await generateStructured(await this.pinnedModel(), schema, messages, { maxRepairs: 1, ...opts })
+  }
+
+  /**
+   * The selected model with no fallback list. Security features use it: their
+   * verdicts must come from the model the user picked, or fail loudly, never
+   * from a substitute OpenRouter chose.
+   */
+  private async pinnedModel(): Promise<BaseChatModel> {
+    return createModelInstance({ ...this.modelSelection, fallbacks: false }, DAPP_MAX_TOKENS, this.userApiKeys)
   }
 
   private selectedModelSupportsVision(): boolean {
