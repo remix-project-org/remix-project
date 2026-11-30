@@ -183,6 +183,79 @@ module.exports = {
       // .journalLastChildIncludes('data: 0x602...0565b')
       .journalLastChildIncludes('data:0x00') // This can be removed some time once YUL returns correct bytecode
       .end()
+  },
+
+  'Should verify workspace-specific VM state isolation #group1': function (browser: NightwatchBrowser) {
+    // This test verifies PR #7895 - each workspace should have its own independent blockchain state
+    browser
+      // Create first workspace
+      .clickLaunchIcon('filePanel')
+      .clickWorkspaceDropdown()
+      .pause(2000)
+      .click('*[data-id="workspacecreate"]')
+      .waitForElementVisible('*[data-id="template-explorer-modal-react"]')
+      .waitForElementVisible('*[data-id="template-explorer-template-container"]')
+      .click('*[data-id="template-explorer-template-container"]')
+      .waitForElementPresent('*[data-id="template-card-remixDefault-0"]')
+      .click('*[data-id="template-card-remixDefault-0"]')
+      .waitForElementVisible('*[data-id="workspace-details-section"]')
+      .waitForElementVisible('*[data-id="workspace-name-input"]')
+      .setValue('*[data-id="workspace-name-input"]', 'workspace_state_test_1')
+      .pause(1000)
+      .click('*[data-id="validateWorkspaceButton"]')
+      .pause(2000)
+      .currentWorkspaceIs('workspace_state_test_1')
+
+      // Deploy a contract in first workspace
+      .addFile('Ballot.sol', sources[0]['Untitled.sol'])
+      .verifyContracts(['Ballot'])
+      .clickLaunchIcon('udapp')
+      .selectAccount('0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c')
+      .createContract('["0x48656c6c6f20576f726c64210000000000000000000000000000000000000000"]')
+      .pause(2000)
+
+      // Verify block number is 1 in first workspace's state.json
+      .clickLaunchIcon('filePanel')
+      .click('*[data-id="treeViewDivDraggableItem.states/vm-osaka/state.json"]')
+      .pause(1000)
+      .getEditorValue((content) => {
+        browser.assert.ok(content.includes('"latestBlockNumber": "0x1"'), `Block number should be 1 in first workspace. Content: ${content.substring(0, 500)}`)
+      })
+
+      // Create second workspace
+      .clickLaunchIcon('filePanel')
+      .clickWorkspaceDropdown()
+      .pause(2000)
+      .click('*[data-id="workspacecreate"]')
+      .waitForElementVisible('*[data-id="template-explorer-modal-react"]')
+      .waitForElementVisible('*[data-id="template-explorer-template-container"]')
+      .click('*[data-id="template-explorer-template-container"]')
+      .waitForElementPresent('*[data-id="template-card-remixDefault-0"]')
+      .click('*[data-id="template-card-remixDefault-0"]')
+      .waitForElementVisible('*[data-id="workspace-details-section"]')
+      .waitForElementVisible('*[data-id="workspace-name-input"]')
+      .setValue('*[data-id="workspace-name-input"]', 'workspace_state_test_2')
+      .pause(1000)
+      .click('*[data-id="validateWorkspaceButton"]')
+      .pause(2000)
+      .currentWorkspaceIs('workspace_state_test_2')
+
+      // Deploy a contract in second workspace
+      .addFile('Ballot.sol', sources[0]['Untitled.sol'])
+      .verifyContracts(['Ballot'])
+      .clickLaunchIcon('udapp')
+      .selectAccount('0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c')
+      .createContract('["0x48656c6c6f20576f726c64210000000000000000000000000000000000000000"]')
+      .pause(2000)
+
+      // Verify block number is ALSO 1 in second workspace's state.json (not 2)
+      .clickLaunchIcon('filePanel')
+      .click('*[data-id="treeViewDivDraggableItem.states/vm-osaka/state.json"]')
+      .pause(1000)
+      .getEditorValue((content) => {
+        browser.assert.ok(content.includes('"latestBlockNumber": "0x1"'), 'Block number should be 1 in second workspace, NOT 2 - each workspace should have independent blockchain state')
+      })
+      .end()
   }
 }
 
