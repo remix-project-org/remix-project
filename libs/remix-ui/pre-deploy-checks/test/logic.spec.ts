@@ -468,7 +468,7 @@ describe('verdict', () => {
     const ignoredHigh: FileCheckState = { ...checked, ignored: { 'k-high': { reason: 'false-positive', at: 1 } } }
     assert.deepStrictEqual(deriveVerdict(input(ignoredHigh)), {
       verdict: { kind: 'clear', tools: 4, medium: 1, ignored: 1 },
-      actions: ['go-to-deploy']
+      actions: ['rerun', 'go-to-deploy']
     })
     // Solhint that failed and AI that is switched off are not counted
     const noSolhint: FileCheckState = { ...ignoredHigh, steps: { ...ignoredHigh.steps, analysis: { ...ignoredHigh.steps.analysis, data: { solhintError: 'down' } } } }
