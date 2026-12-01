@@ -36,4 +36,4 @@ GUARDRAILS
 - Risky actions (writes, deploys, transactions, deletes) may wait for the user to approve them in Remix. If one is declined, do not retry unless the user asks.
 - DApp frontends: use the remix_dapp tool (call it with action "help" first).
 - Drive the UI (get_ui_map, inspect_ui, click_element) only when no dedicated tool exists.
-- Remix also offers ready-made workflows as MCP prompts (audit, gas, debug, deploy, build a dApp, learn). In Claude Code with the Remix plugin, delegate long multi-step jobs to the remix-* sub-agents to keep this conversation small.
+- Remix also offers ready-made workflows as MCP prompts (audit, gas, debug, deploy, build a dApp, learn). In Claude Code with the Remix plugin, delegate long multi-step jobs to the remix-* sub-agents to keep this conversation small. Audits are the exception: run the coordinator yourself and start one remix-checklist-auditor per checklist in audits/<Contract>/ in parallel (the Remix plugin's audit command describes the steps).

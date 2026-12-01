@@ -540,6 +540,9 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
   const loadAuditModelChoices = async (): Promise<any[]> => {
     if (!plugin) return []
     try {
+      // Audits routed to the user's own Claude run on their plan; a Remix model pick would not apply.
+      const bridge = await plugin.call('remixAI', 'getClaudeBridgeStatus').catch(() => null)
+      if (bridge?.chatActive) return []
       const currentId = await plugin.call('remixAI', 'getSelectedModel')
       const models = await plugin.call('assistantState', 'getAvailableModels')
       return frontierAlternativesFor(currentId, models)

@@ -18,8 +18,9 @@ import { GAS_OPTIMIZER_SUBAGENT_PROMPT } from '../inferencers/deepagent/prompts/
 import { SECURITY_AUDITOR_SUBAGENT_PROMPT } from '../inferencers/deepagent/prompts/subagents/securityAuditorPrompt'
 import { CODE_REVIEWER_SUBAGENT_PROMPT } from '../inferencers/deepagent/prompts/subagents/codeReviewerPrompt'
 import { WEB3_EDUCATOR_SUBAGENT_PROMPT } from '../inferencers/deepagent/prompts/subagents/web3EducatorPrompt'
+import { renderAudienceLabels, renderAudienceTargets } from '../helpers/auditTaxonomy'
 
-export const REMIX_BRIDGE_KNOWHOW_VERSION = '1'
+export const REMIX_BRIDGE_KNOWHOW_VERSION = '2'
 
 export const REMIX_ARGUMENT_FORMATS = `Argument formats for deploy_contract / call_contract / send_transaction:
 - address: 0x + 40 hex chars
@@ -54,7 +55,7 @@ GUARDRAILS
 - Risky actions (writes, deploys, transactions, deletes) may wait for the user to approve them in Remix. If one is declined, do not retry unless the user asks.
 - DApp frontends: use the remix_dapp tool (call it with action "help" first).
 - Drive the UI (get_ui_map, inspect_ui, click_element) only when no dedicated tool exists.
-- Remix also offers ready-made workflows as MCP prompts (audit, gas, debug, deploy, build a dApp, learn). In Claude Code with the Remix plugin, delegate long multi-step jobs to the remix-* sub-agents to keep this conversation small.`
+- Remix also offers ready-made workflows as MCP prompts (audit, gas, debug, deploy, build a dApp, learn). In Claude Code with the Remix plugin, delegate long multi-step jobs to the remix-* sub-agents to keep this conversation small. Audits are the exception: run the coordinator yourself and start one remix-checklist-auditor per checklist in audits/<Contract>/ in parallel (the Remix plugin's audit command describes the steps).`
 
 const REMIX_AGENT_PREAMBLE = `You work inside the user's live Remix IDE through the Remix MCP tools (the "remix" server; in Claude Code their names look like mcp__remix__file_read or mcp__plugin_remix_remix__file_read). The workspace lives in the browser, not on the local disk: never use local file or shell tools for it. Paths are workspace-relative. Start from get_current_file / get_opened_files when the user means "this contract". Your final message goes back to the main conversation: keep it short and name any files you wrote.`
 
@@ -73,6 +74,8 @@ export interface RemixBridgePrompt {
   feature?: string
   /** Claude Code sub-agent that runs this workflow when the plugin is installed. */
   agent?: string
+  /** Main-thread workflow for the Claude Code command (used instead of `agent` when it orchestrates several sub-agents). */
+  workflow?: string
   render: (args: Record<string, string | undefined>) => string
 }
 
@@ -98,6 +101,41 @@ REMIX AUDIT FLOW
 
 ${COMPREHENSIVE_AUDITOR_SUBAGENT_PROMPT.replace(/6\) After writing summary\.md, call render_ui[\s\S]*?answered it\./, '6) After writing summary.md, offer audience-specific rewrites in your reply instead of rendering UI.')}`
 
+const CHECKLIST_AGENT_PROMPT = `${REMIX_AGENT_PREAMBLE}
+
+You are one auditor in a parallel Remix audit: you audit ONE contract against ONE checklist. Other auditors handle the other checklists at the same time, so stay strictly inside your checklist.
+
+Input (all required, use verbatim): CONTRACT (name), FILE (Solidity path), CHECKLIST (path of one .md checklist in audits/<CONTRACT>/), RUN (run folder id), and optionally SLITHER (findings already collected by the coordinator).
+
+1) Read FILE and everything it imports from the workspace that matters for the checklist. Read the CHECKLIST file.
+2) Use the SLITHER findings you were given; only run slither_scan yourself if none were passed.
+3) Go through every checklist item in order. For each one decide PASS, FAIL, PARTIAL or N/A, with evidence: function name and line numbers, the code that proves it, and for FAIL/PARTIAL the impact, severity (Critical/High/Medium/Low/Info) and a concrete fix. Triage slither findings that relate to an item; never copy a finding you have not checked in the code.
+4) Write audit_reports/<CONTRACT>/<RUN>/<checklist base name>_security_audit_report.md: a short header (contract, file, checklist, run), a severity count table, then one section per checklist item.
+5) Never delete or rename files and never write outside audit_reports/<CONTRACT>/<RUN>/. Never change the contract.
+
+Reply in at most 120 words: the report path, the counts per severity, and one line per Critical/High finding (item, function, line). The coordinator merges your reply with the others.`
+
+/**
+ * Claude Code runs the audit from the main thread because sub-agents cannot
+ * start sub-agents: it fans out one remix-checklist-auditor per checklist in
+ * parallel, then merges. Remix's own Comprehensive_Auditor does the same work
+ * sequentially in one context; the files it writes are identical.
+ */
+export const REMIX_AUDIT_WORKFLOW = `Remix comprehensive audit (parallel). Work from the main conversation; do not hand the whole job to one sub-agent.
+
+Inputs: CONTRACT, FILE, CHECKLISTS (a folder audits/<CONTRACT>/ and optionally the checklist names), RUN, optional RESUME. When a Remix message gives them ("passing it these values verbatim"), use them exactly. Otherwise derive them: FILE = the given path or get_current_file; CONTRACT = the main contract name in FILE; CHECKLISTS = audits/<CONTRACT>/; RUN = run-<YYYY-MM-DD-HHMMSS> (local time).
+
+1) Discover: list the CHECKLISTS folder (directory_list / file_read) and collect every .md checklist in it. If RESUME is set, skip checklists that already have audit_reports/<CONTRACT>/<RUN>/<name>_security_audit_report.md.
+2) slither_scan FILE once. Keep a compact list of its findings (detector, impact, function, lines) to hand to every auditor.
+3) Fan out in ONE message with parallel Agent calls:
+   - one remix-checklist-auditor per remaining checklist, passing CONTRACT, FILE, CHECKLIST (its path), RUN and the SLITHER list;
+   - if there are no checklists at all: one remix-auditor (full security review, report audit_reports/<CONTRACT>/<RUN>/security_audit_report.md) plus remix-gas-optimizer and remix-code-reviewer, all told to write into audit_reports/<CONTRACT>/<RUN>/.
+   Tell the user in one line how many auditors are running.
+4) Merge: read the reports the auditors wrote. Deduplicate findings that several checklists flag (same function and root cause): keep the strongest evidence and the highest justified severity, and note which checklists hit it. If two reports disagree, re-read the code and decide; say why.
+5) Write audit_reports/<CONTRACT>/<RUN>/summary.md: verdict and overall risk, severity table, the deduplicated findings ordered by severity (id, title, location, checklists, fix), per-checklist coverage (PASS/FAIL/PARTIAL/N-A counts with links to each report), and slither triage notes. Never delete or overwrite earlier runs.
+6) Ask the user once with AskUserQuestion (when available; otherwise in your reply) whether they want an audience-specific rewrite: ${renderAudienceLabels()}, or No thanks. For a pick, write a NEW file next to summary.md and leave summary.md unchanged. Targets: ${renderAudienceTargets()}.
+7) Reply briefly: verdict, counts per severity, top findings, and the summary path. In Remix the user can open it from the file explorer.`
+
 const GAS_AGENT_PROMPT = `${REMIX_AGENT_PREAMBLE}
 
 ${GAS_OPTIMIZER_SUBAGENT_PROMPT}
@@ -105,13 +143,13 @@ ${GAS_OPTIMIZER_SUBAGENT_PROMPT}
 REMIX GAS FLOW
 - Load the gas optimization skill (remix_skills_list, look for gas) and use only the parts relevant to the code.
 - Measure: compile with the user's optimizer settings (get_compiler_config), deploy on Remix VM and compare gasUsed of the key functions before and after when it matters.
-- Save the full report as audit_reports/<Contract>/run-<YYYY-MM-DD-HHMMSS>/gas_audit_report.md; reply with at most 100 words and the path. Only change the code when asked.`
+- Save the full report as audit_reports/<Contract>/<RUN>/gas_audit_report.md (RUN as given, else run-<YYYY-MM-DD-HHMMSS>); reply with at most 100 words and the path. Only change the code when asked.`
 
 const REVIEW_AGENT_PROMPT = `${REMIX_AGENT_PREAMBLE}
 
 ${CODE_REVIEWER_SUBAGENT_PROMPT}
 
-Write the full review to audit_reports/<Contract>/run-<YYYY-MM-DD-HHMMSS>/code_review.md and reply with the top issues and the path.`
+Write the full review to audit_reports/<Contract>/<RUN>/code_review.md (RUN as given, else run-<YYYY-MM-DD-HHMMSS>) and reply with the top issues and the path.`
 
 const COMPILER_AGENT_PROMPT = `${REMIX_AGENT_PREAMBLE}
 
@@ -166,6 +204,7 @@ In Remix you can also put runnable examples into the workspace (file_write), com
 
 export const REMIX_BRIDGE_AGENTS: RemixBridgeAgent[] = [
   { name: 'remix-auditor', color: 'red', description: 'Security audit of a Solidity contract in the user\'s Remix IDE: runs slither_scan, reviews the code, writes a report into the Remix workspace. Use for any audit, security review or "is this safe" request about Remix contracts.', prompt: AUDIT_AGENT_PROMPT },
+  { name: 'remix-checklist-auditor', color: 'red', description: 'Audits ONE Solidity contract in Remix against ONE checklist file (audits/<Contract>/*.md) and writes that checklist\'s report into the given run folder. Launched in parallel by the Remix audit workflow, one per checklist; needs CONTRACT, FILE, CHECKLIST and RUN.', prompt: CHECKLIST_AGENT_PROMPT },
   { name: 'remix-gas-optimizer', color: 'yellow', description: 'Analyses and reduces gas usage of Solidity contracts in Remix, with measured before/after numbers on Remix VM. Use for gas, cost or optimisation requests.', prompt: GAS_AGENT_PROMPT },
   { name: 'remix-code-reviewer', color: 'cyan', description: 'Code quality review (readability, NatSpec, structure, best practices) of Solidity in the Remix workspace. Use for "review my code" without a security focus.', prompt: REVIEW_AGENT_PROMPT },
   { name: 'remix-compiler', color: 'blue', description: 'Gets Solidity in the Remix workspace compiling cleanly: fixes compiler errors, pragma and version issues, compiler config. Use whenever compilation fails.', prompt: COMPILER_AGENT_PROMPT, model: 'sonnet' },
@@ -198,7 +237,16 @@ export const REMIX_BRIDGE_PROMPTS: RemixBridgePrompt[] = [
     description: 'Security audit with Slither and a written report in your Remix workspace',
     arguments: [{ name: 'file', description: 'Contract path in Remix (default: the open file)' }],
     agent: 'remix-auditor',
-    render: a => withAgent('remix-auditor', `Run a security audit of ${target(a.file)} in my Remix IDE.`)
+    workflow: REMIX_AUDIT_WORKFLOW,
+    render: a => `Run a security audit of ${target(a.file)} in my Remix IDE.
+
+If the remix-checklist-auditor sub-agent is available (Claude Code with the Remix plugin), follow this workflow:
+
+${REMIX_AUDIT_WORKFLOW}
+
+Otherwise do the audit yourself following these instructions:
+
+${agentPrompt('remix-auditor')}`
   },
   {
     name: 'optimize-gas',
@@ -289,4 +337,31 @@ export function getRemixBridgePrompt(name: string, args: Record<string, string |
     description: p.description,
     messages: [{ role: 'user' as const, content: { type: 'text' as const, text: p.render(args) } }]
   }
+}
+
+/** Remix deep-agent sub-agent names and what drives the same job in Claude Code. */
+const REMIX_SUBAGENT_MAP: Record<string, string> = {
+  Gas_Optimizer: 'the remix-gas-optimizer sub-agent',
+  Contract_Classifier: 'a quick classification yourself (contract type, standards, risk areas)',
+  QuickDapp_Specialist: 'the remix-dapp-builder sub-agent',
+  Vision: 'the remix-vision sub-agent'
+}
+
+/**
+ * Remix UI buttons (Checks panel, QuickDapp, ...) phrase their chat requests
+ * for Remix's own deep agent ("Use the Comprehensive_Auditor subagent ...").
+ * When the chat goes to the user's Claude Code instead, point it at the
+ * plugin's equivalents and keep every value verbatim.
+ */
+export function mapRemixAgentRequest(text: string): string {
+  if (!text) return text
+  let out = text
+  if (/\bComprehensive_Auditor\b/.test(out)) {
+    out = out.replace(/Use the Comprehensive_Auditor subagent to/g, 'Run the Remix comprehensive audit to')
+    out += `\n\n(Remix asked for its Comprehensive_Auditor. In Claude Code, run this as the parallel Remix audit below. Without the remix-checklist-auditor sub-agent, audit each checklist yourself in turn, writing the same report files.)\n\n${REMIX_AUDIT_WORKFLOW}`
+  }
+  for (const [name, target] of Object.entries(REMIX_SUBAGENT_MAP)) {
+    out = out.replace(new RegExp(`\\b(?:the )?${name} subagent\\b`, 'g'), target)
+  }
+  return out
 }

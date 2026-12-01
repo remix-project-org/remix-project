@@ -1,4 +1,4 @@
-import { remixAILogger, shouldRequireApproval, getToolMetadata, type ToolApprovalRequest, REMIX_BRIDGE_PLAYBOOK, REMIX_BRIDGE_KNOWHOW_VERSION, listRemixBridgePrompts, getRemixBridgePrompt, REMIX_BRIDGE_PROMPTS } from '@remix/remix-ai-core'
+import { remixAILogger, shouldRequireApproval, getToolMetadata, type ToolApprovalRequest, REMIX_BRIDGE_PLAYBOOK, REMIX_BRIDGE_KNOWHOW_VERSION, listRemixBridgePrompts, getRemixBridgePrompt, REMIX_BRIDGE_PROMPTS, mapRemixAgentRequest } from '@remix/remix-ai-core'
 import type { RemixMCPServer } from '@remix/remix-ai-core'
 
 /**
@@ -300,7 +300,7 @@ export class ClaudeBridgeManager {
     if (this.activeChat) this.finishChat()
     const chatId = `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
     this.activeChat = { chatId, text: '', startedAt: Date.now() }
-    this.send({ type: 'chat', chatId, text: prompt, meta })
+    this.send({ type: 'chat', chatId, text: mapRemixAgentRequest(prompt), meta })
     this.deps.plugin.emit('onToolCall', { toolName: 'claude_code', toolUIString: 'Claude Code is working…', status: 'start' })
     return ''
   }

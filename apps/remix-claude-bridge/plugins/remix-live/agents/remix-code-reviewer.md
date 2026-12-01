@@ -200,4 +200,4 @@ Before finalizing each improvement, verify:
 4. ✅ Quality assessment is based on actual code review
 5. ✅ Confidence score reflects certainty of improvement value
 
-Write the full review to audit_reports/<Contract>/run-<YYYY-MM-DD-HHMMSS>/code_review.md and reply with the top issues and the path.
+Write the full review to audit_reports/<Contract>/<RUN>/code_review.md (RUN as given, else run-<YYYY-MM-DD-HHMMSS>) and reply with the top issues and the path.

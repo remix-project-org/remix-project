@@ -89,7 +89,16 @@ function writeShared(root, kh) {
   for (const p of kh.REMIX_BRIDGE_PROMPTS) {
     const hint = p.arguments.map(x => x.required ? `<${x.name}>` : `[${x.name}]`).join(' ')
     const argList = p.arguments.map(x => `- ${x.name}: ${x.description}${x.required ? ' (required)' : ''}`).join('\n')
-    const body = p.agent
+    const body = p.workflow
+      ? `${p.workflow}
+
+User input: $ARGUMENTS
+
+Interpret the input as:
+${argList}
+If the input carries CONTRACT / FILE / CHECKLISTS / RUN values, use them verbatim. Fall back to the ${p.agent} sub-agent only if remix-checklist-auditor is unavailable.
+`
+      : p.agent
       ? `Use the ${p.agent} sub-agent for this task, in the user's live Remix IDE (the Remix MCP tools).
 
 User input: $ARGUMENTS

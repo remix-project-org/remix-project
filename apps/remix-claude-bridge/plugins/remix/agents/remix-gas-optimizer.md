@@ -252,4 +252,4 @@ Before finalizing each optimization, verify:
 REMIX GAS FLOW
 - Load the gas optimization skill (remix_skills_list, look for gas) and use only the parts relevant to the code.
 - Measure: compile with the user's optimizer settings (get_compiler_config), deploy on Remix VM and compare gasUsed of the key functions before and after when it matters.
-- Save the full report as audit_reports/<Contract>/run-<YYYY-MM-DD-HHMMSS>/gas_audit_report.md; reply with at most 100 words and the path. Only change the code when asked.
+- Save the full report as audit_reports/<Contract>/<RUN>/gas_audit_report.md (RUN as given, else run-<YYYY-MM-DD-HHMMSS>); reply with at most 100 words and the path. Only change the code when asked.
