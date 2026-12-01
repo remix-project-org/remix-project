@@ -78,8 +78,16 @@ async function openPoolLogin(page: Page, attempts = 3): Promise<void> {
   for (let attempt = 1; attempt <= attempts; attempt++) {
     await dismissPopups(page)
     await page.locator('[data-id="login-button"]').click({ timeout: 30_000 })
+    // Signed out, the button opens Plan & Credits first; its own "Sign in" opens the login dialog.
+    const planSignIn = page.locator('[data-id="planManagerSignIn"]')
+    const poolButton = page.locator('[data-id="loginModalE2EPoolButton"]')
+    const first = await Promise.race([
+      planSignIn.waitFor({ state: 'visible', timeout: 15_000 }).then(() => 'plan' as const),
+      poolButton.waitFor({ state: 'visible', timeout: 15_000 }).then(() => 'pool' as const)
+    ]).catch(() => null)
+    if (first === 'plan') await planSignIn.click()
     try {
-      await page.locator('[data-id="loginModalE2EPoolButton"]').click({ timeout: 45_000 })
+      await poolButton.click({ timeout: 45_000 })
       return
     } catch {
       console.warn(`[bench] E2E pool button not shown, attempt ${attempt}/${attempts}${attempt < attempts ? ' — reloading' : ''}`)

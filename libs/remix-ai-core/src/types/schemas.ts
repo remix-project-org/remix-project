@@ -19,7 +19,7 @@ export const SecurityCheckSchema = z.object({
         .describe('true only if an attacker can trigger it in this code as written. false when a guard, check or ordering already prevents it.'),
       location: z.string().optional().describe('The function (or state variable) it is in, e.g. "withdraw".')
     }))
-    .optional()
+    // required: left optional, models skip it and the panel can only guess severity from Yes/No
     .describe('Every issue behind Reason, one entry each, including ones you judged not exploitable. Empty when none.')
 })
 export type SecurityCheck = z.infer<typeof SecurityCheckSchema>
