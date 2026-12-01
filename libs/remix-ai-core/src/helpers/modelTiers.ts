@@ -112,8 +112,20 @@ export function isSubstituteModel(selectedId: string | undefined | null, servedI
   const served = slug(servedId)
   if (!selected || !served || selected === served) return false
   if (served.startsWith(`${selected}-`) || served.startsWith(`${selected}.`)) return false
-  const family = selected.endsWith('-latest') ? selected.slice(0, -'-latest'.length) : null
-  return !(family && new RegExp(`^${family.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-\\d`).test(served))
+  if (!selected.endsWith('-latest')) return true
+  // A `-latest` alias is served by a versioned model of its family, and vendors
+  // put the version anywhere: deepseek-flash-latest → deepseek-v4.1-flash-1017.
+  // So every family word must appear, plus at least one version word.
+  const vendor = (id: string) => {
+    const parts = id.toLowerCase().replace(/^~/, '').split('/')
+    return parts.length > 1 ? parts[0] : null
+  }
+  const selectedVendor = vendor(selectedId)
+  const servedVendor = vendor(servedId)
+  if (selectedVendor && servedVendor && selectedVendor !== servedVendor) return true
+  const family = selected.slice(0, -'-latest'.length).split('-')
+  const servedWords = served.split('-')
+  return !(family.every(word => servedWords.includes(word)) && servedWords.some(word => /\d/.test(word)))
 }
 
 /**

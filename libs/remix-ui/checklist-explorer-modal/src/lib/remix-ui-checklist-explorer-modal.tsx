@@ -56,6 +56,7 @@ const candidateLabel = (file: string, all: string[]): string => {
  * up early would wrongly report a healthy contract as broken.
  */
 const AUDIT_COMPILE_TIMEOUT_MS = 60000
+const AI_MATCH_TIMEOUT_MS = 120000
 
 /**
  * Grace period for the artefact store to catch up after `compilationFinished`.
@@ -246,17 +247,28 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
       const { ContractSkeletonExtractor } = await import('@remix/remix-ai-core')
       const skeleton = ContractSkeletonExtractor.skeletonToString(ContractSkeletonExtractor.extractSkeleton(source))
 
-      const timeout = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('AI_MATCH_TIMEOUT')), 60000)
-      )
-      const result: AuditMatchResult | null = await Promise.race([
-        plugin.call('remixAI', 'audit_category_match', {
-          contract: { path: matchTarget, skeleton, contractNames: contractNamesByFile[matchTarget] ?? []},
-          taxonomy: buildAuditTaxonomy(checklistData as any),
-          maxMatches: 12
-        }),
-        timeout
-      ])
+      const matchOnce = (): Promise<AuditMatchResult | null> => {
+        const timeout = new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('AI_MATCH_TIMEOUT')), AI_MATCH_TIMEOUT_MS)
+        )
+        return Promise.race([
+          plugin.call('remixAI', 'audit_category_match', {
+            contract: { path: matchTarget, skeleton, contractNames: contractNamesByFile[matchTarget] ?? []},
+            taxonomy: buildAuditTaxonomy(checklistData as any),
+            maxMatches: 12
+          }),
+          timeout
+        ])
+      }
+      // Slow models and transient errors fail a single try often enough that
+      // the user ended up clicking Retry by hand; try once more first.
+      let result: AuditMatchResult | null
+      try {
+        result = await matchOnce()
+      } catch {
+        if (matchRunId.current !== runId) return
+        result = await matchOnce()
+      }
       if (matchRunId.current !== runId) return
       if (!result) {
         setMatchError('AI match needs a signed-in account with the AI Auditor feature.')

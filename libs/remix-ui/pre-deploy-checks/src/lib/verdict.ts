@@ -101,7 +101,8 @@ export function deriveVerdict ({ state, findings, toggles, runningStep }: Verdic
       medium: current.filter((f) => !f.ignored && f.severity === 'medium').length,
       ignored: current.filter((f) => f.ignored).length
     },
-    actions: ['go-to-deploy']
+    // re-run too: AI answers vary, so a clean result is worth a second opinion
+    actions: ['rerun', 'go-to-deploy']
   }
 }
 

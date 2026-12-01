@@ -627,7 +627,7 @@ For Inline mode, preserve the existing /frontend overwrite confirmation flow.`
             data-id="bottomBarSecurityAuditBtn"
           >
             <i className="fas fa-shield-alt"></i>
-            <span>Security Audit</span>
+            <span>Full Security Audit</span>
             {!hasAuditorPermission && <i className="fas fa-lock ms-1" style={{ fontSize: '0.7rem' }}></i>}
           </button>
         </CustomTooltip>

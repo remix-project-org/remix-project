@@ -1,6 +1,6 @@
 {
   "preDeployChecks.displayName": "Pre-deploy Checks",
-  "preDeployChecks.disclaimer": "Automated checks, not a security audit. They run existing tools (compiler, Remix analyzer, Solhint, Slither, optional AI security check). Passing them does not mean the contract is safe.",
+  "preDeployChecks.disclaimer": "Automated checks, not a security audit. They run existing tools (compiler, Remix analyzer, Solhint, Slither, optional Quick AI check). Passing them does not mean the contract is safe.",
   "preDeployChecks.settings": "Settings",
   "preDeployChecks.back": "Back to checks",
   "preDeployChecks.workspaceRoot": "workspace root",
@@ -32,7 +32,7 @@
   "preDeployChecks.step.compile": "Compile",
   "preDeployChecks.step.analysis": "Static analysis",
   "preDeployChecks.step.slither": "Slither",
-  "preDeployChecks.step.ai": "AI security check",
+  "preDeployChecks.step.ai": "Quick AI check",
   "preDeployChecks.step.flatten": "Flatten",
   "preDeployChecks.stepHint.compile": "Always runs",
   "preDeployChecks.stepHint.analysis": "Remix analyzer and Solhint",
