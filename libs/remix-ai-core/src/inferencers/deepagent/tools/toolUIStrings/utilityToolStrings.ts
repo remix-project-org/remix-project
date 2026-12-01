@@ -65,6 +65,12 @@ export const utilityToolStrings: ToolUIStringRegistry = {
   write_todos: () =>
     'Updating task list...',
 
+  task: (args) => {
+    if (!args.subagent_type) return 'Running subagent...'
+    const what = typeof args.description === 'string' ? args.description.trim().split('\n')[0] : ''
+    return `Running ${args.subagent_type}${what ? `: ${what.length > 80 ? `${what.slice(0, 80)}…` : what}` : ''}`
+  },
+
   web_search: (args) =>
     args.query ? `Searching web: ${args.query}` : 'Searching web...'
 }

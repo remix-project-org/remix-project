@@ -57,7 +57,7 @@ export const compilationToolStrings: ToolUIStringRegistry = {
     args.contractName ? `Analyzing contract ${args.contractName}` : 'Analyzing contract...',
 
   slither_scan: (args) =>
-    args.path ? `Running Slither scan on ${getFileName(args.path)}` : 'Running Slither security scan...',
+    args.filePath ? `Running Slither scan on ${getFileName(args.filePath)}` : 'Running Slither security scan...',
 
   solidity_scan: (args) =>
     args.filePath ? `Scanning contract ${getFileName(args.filePath)}` : 'Scanning contract...',
