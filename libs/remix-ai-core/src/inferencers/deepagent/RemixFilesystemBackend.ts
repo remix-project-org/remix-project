@@ -119,10 +119,24 @@ interface EditInstruction {
   newText: string
 }
 
+/**
+ * Audit reports carry a "Model:" line naming the model the audit was asked to
+ * run on. OpenRouter can serve a fallback instead, which only the transport
+ * knows, so the line is rewritten to the model that actually served it.
+ */
+export function stampServedModel(content: string, served: string | null): string {
+  if (!served) return content
+  return content.replace(/^(\s*(?:\*\*)?Model:(?:\*\*)?[ \t]*)(.+?)[ \t]*$/m, (line, label: string, named: string) =>
+    named.includes(served) ? line : `${label}${served} (selected: ${named})`
+  )
+}
+
 export class RemixFilesystemBackend {
   private plugin: Plugin
   private workspaceRoot: string = '/'
   private eventEmitter: EventEmitter | null = null
+  /** The model OpenRouter last served, reported through `onModelUsed`. */
+  private servedModel: string | null = null
   private pendingApprovals = new Map<string, (result: { approved: boolean; modifiedContent?: string; cancelled?: boolean }) => void>()
 
   private editBatches = new Map<string, {
@@ -136,6 +150,9 @@ export class RemixFilesystemBackend {
 
     if (eventEmitter) {
       this.eventEmitter = eventEmitter
+      this.eventEmitter.on('onModelUsed', (data: { model?: string }) => {
+        if (data?.model) this.servedModel = data.model
+      })
       this.eventEmitter.on('onToolApprovalResponse', (response: ToolApprovalResponse) => {
         const resolve = this.pendingApprovals.get(response.requestId)
         if (resolve) {
@@ -494,7 +511,7 @@ export class RemixFilesystemBackend {
   }
 
   private async writeFileInternal(path: string, content: string, oldContent: string, existed: boolean): Promise<void> {
-
+    if (/(^|\/)audit_reports\/.+\.md$/.test(path)) content = stampServedModel(content, this.servedModel)
     await this.plugin.call('fileManager', 'writeFile', path, content)
     const change: AIFileChange = { path, existed, oldContent: oldContent || '', newContent: content, timestamp: Date.now() }
     this.eventEmitter?.emit('onAIFileChanged', change)

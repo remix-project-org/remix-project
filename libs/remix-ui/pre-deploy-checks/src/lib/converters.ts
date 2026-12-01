@@ -290,9 +290,11 @@ export function aiFindings (answer: AiSecurityAnswer, file: string): RawFinding[
   }
   const reasons = list(answer.Reason || [])
   const suggestions = list(Array.isArray(answer.Suggestion) ? answer.Suggestion : [answer.Suggestion])
+  // a structured "Yes" that lists no findings gives nothing to rate a major issue on
+  const unbacked = Array.isArray(answer.Findings)
   return [{
     source: 'ai',
-    severity: 'high',
+    severity: unbacked ? 'medium' : 'high',
     title: 'RemixAI flagged a possible major vulnerability',
     message: [
       reasons || 'RemixAI gave no details. Run a full security audit to see what it found.',

@@ -601,33 +601,19 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
       // A security check is a single read-only analysis — no tools needed — so
       // constrain the model to the SecurityCheck shape (Answer/Reason/Suggestion)
       // that `SecurityAgent.processFile` consumes. Callers `JSON.parse` the
-      // string result, so we stringify the validated object. Falls back to the
-      // free-form agent run if the model can't do structured output.
-      if (this.model) {
-        try {
-          const structuredMessages: BaseMessage[] = [
-            new SystemMessage(REMIX_DEEPAGENT_SYSTEM_PROMPT + '\n\n' + SECURITY_ANALYSIS_PROMPT),
-            new HumanMessage(prompt)
-          ]
-          this.lastServedModel = null
-          const result = await generateStructured(await this.pinnedModel(), SecurityCheckSchema, structuredMessages, { name: 'security_check' })
-          this.event.emit('onInferenceDone')
-          // Name the model that answered, so the result can say who checked it.
-          return JSON.stringify({ ...result, Model: this.lastServedModel || this.modelSelection.modelId })
-        } catch (structuredError) {
-          remixAILogger.warn('[DeepAgentInferencer] structured vulnerability_check failed, falling back to agent run', structuredError)
-        }
-      }
-
-      const messages = [
-        { role: 'system', content: REMIX_DEEPAGENT_SYSTEM_PROMPT + '\n\n' + SECURITY_ANALYSIS_PROMPT },
-        { role: 'user', content: prompt }
+      // string result, so we stringify the validated object. No free-form
+      // agent fallback: the agent runs with the fallback model list, and its
+      // free text carries no per-finding severity, so a failure here is
+      // reported as a failed check instead.
+      const structuredMessages: BaseMessage[] = [
+        new SystemMessage(REMIX_DEEPAGENT_SYSTEM_PROMPT + '\n\n' + SECURITY_ANALYSIS_PROMPT),
+        new HumanMessage(prompt)
       ]
-
-      const response = await this.runAgent(messages)
-
+      this.lastServedModel = null
+      const result = await generateStructured(await this.pinnedModel(), SecurityCheckSchema, structuredMessages, { name: 'security_check' })
       this.event.emit('onInferenceDone')
-      return response
+      // Name the model that answered, so the result can say who checked it.
+      return JSON.stringify({ ...result, Model: this.lastServedModel || this.modelSelection.modelId })
     } catch (error) {
       this.event.emit('onInferenceDone')
       return await this.handleError(error, 'vulnerability_check', prompt, params)
