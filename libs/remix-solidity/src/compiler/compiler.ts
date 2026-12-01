@@ -20,13 +20,12 @@ function isCompilerDebugEnabled(): boolean {
   }
 }
 
-// Only .sol and .yul files are valid Solidity compiler imports.
-// Dotfile path segments (e.g. ".env", ".secrets/") are always rejected.
-// This guards gatherImports against a sandboxed compiler returning arbitrary
-// workspace paths in its missingInputs response.
 function isSolOrYulPath(path: string): boolean {
-  if (!path.endsWith('.sol') && !path.endsWith('.yul')) return false
-  return !path.split('/').some(segment => segment.startsWith('.'))
+  return path.endsWith('.sol') || path.endsWith('.yul')
+}
+
+function hasDotSegment(path: string): boolean {
+  return path.split('/').some(segment => segment.startsWith('.'))
 }
 
 // Origins that ship the official Solidity WASM binaries. Compilers loaded
@@ -420,11 +419,15 @@ export class Compiler {
     while (importHints.length > 0) {
       const m: string = importHints.pop() as string
       if (m && m in files) continue
-      // Reject non-Solidity/Yul paths and dotfiles. Legitimate solc import
-      // callbacks only ever produce .sol/.yul paths, so this filter is safe
-      // for all compilation modes and blocks sandboxed compilers from
-      // exfiltrating .env, .ts, or other workspace files via missingInputs.
-      if (!isSolOrYulPath(m)) continue
+      // Block non-.sol/.yul extensions unconditionally; block dotfolder segments
+      // only for sandboxed compilers (untrusted compiler exfiltration guard).
+      // Either way, call cb with an error so compilation fails rather than
+      // looping: without an error, missingInputs still contains m and
+      // onCompilationFinished would re-trigger internalCompile indefinitely.
+      if (!isSolOrYulPath(m) || (this.workerHandlerIsSandboxed && hasDotSegment(m))) {
+        if (cb) cb(new Error(`cannot import "${m}": path rejected`))
+        return
+      }
 
       if (this.handleImportCall) {
         this.handleImportCall(m, (err, content: string) => {
