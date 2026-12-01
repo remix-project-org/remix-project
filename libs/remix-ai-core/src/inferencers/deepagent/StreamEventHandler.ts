@@ -24,6 +24,25 @@ export interface StreamProcessingResult {
   tokenUsage: TokenUsageState
 }
 
+/**
+ * A tool's arguments from an `on_tool_start` event. LangChain sends either the
+ * argument object itself or `{ input: '<json>' }`; reading only the second
+ * shape left every structured tool without arguments, so its label fell back
+ * to the generic "Reading file...".
+ */
+export function parseToolInput(raw: any): Record<string, any> {
+  const value = typeof raw?.input === 'string' ? raw.input : raw
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value)
+      return parsed && typeof parsed === 'object' ? parsed : {}
+    } catch {
+      return {}
+    }
+  }
+  return value && typeof value === 'object' ? value : {}
+}
+
 export class StreamEventHandler {
   private event: EventEmitter
   private inactivityTimeout: InactivityTimeoutManager
@@ -551,7 +570,7 @@ export class StreamEventHandler {
   private handleToolStart(event: any): string {
     this.setThinking(false)
     const toolName = event.name
-    const toolInput = JSON.parse(event.data?.input.input || '{}')
+    const toolInput = parseToolInput(event.data?.input)
     const toolUIString = resolveToolUIString(toolName, toolInput)
     remixAILogger.log('[StreamEventHandler] Tool call started:', toolName, toolInput, '| UI:', toolUIString)
     this.event.emit('onToolCall', { toolName, toolInput, toolUIString, status: 'start', threadId: this.getThreadId() })
