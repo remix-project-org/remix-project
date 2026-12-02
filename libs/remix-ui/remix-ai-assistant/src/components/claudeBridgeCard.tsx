@@ -42,6 +42,9 @@ const ago = (t: number) => {
   return `${Math.round(s / 86400)} days ago`
 }
 
+// Chat-in-IDE → Claude Code (remix-live channels) is experimental and hidden for now
+const CHAT_ROUTING_ENABLED = false
+
 // Apps used through the connector in the last few minutes count as "connected"
 const RECENT_MS = 10 * 60_000
 
@@ -154,7 +157,7 @@ export function ClaudeBridgeCard({ status, onEnable, onDisable, onRouteChat, onA
 
       {enabled && state === 'connected' && (
         <>
-          {channelAgent && (
+          {CHAT_ROUTING_ENABLED && channelAgent && (
             <div className="mt-2">
               <ToggleSwitch
                 id="claude-bridge-route-toggle"

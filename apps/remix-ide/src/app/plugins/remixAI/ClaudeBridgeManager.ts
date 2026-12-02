@@ -214,6 +214,8 @@ function lsSet(key: string, value: boolean) {
   try { window.localStorage.setItem(key, String(value)) } catch { /* private mode */ }
 }
 
+const CHAT_ROUTING_ENABLED = false
+
 export class ClaudeBridgeManager {
   private ws: WebSocket | null = null
   private enabled = false
@@ -300,6 +302,8 @@ export class ClaudeBridgeManager {
 
   /** Chat goes to the user's agent instead of hosted models. */
   isChatRouteActive(): boolean {
+    // Experimental (remix-live channels); off until we bring it back
+    if (!CHAT_ROUTING_ENABLED) return false
     return this.enabled && this.routeChat && this.state === 'connected' && this.agents.some(a => a.channels)
   }
 
