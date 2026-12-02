@@ -53,7 +53,6 @@ export class Compiler {
   event
   state: CompilerState
   handleImportCall
-  workerHandler: EsWebWorkerHandlerInterface
   private workerHandlerIsSandboxed = false
   constructor(handleImportCall?: (fileurl: string, cb) => void) {
     this.event = new EventManager()
@@ -80,8 +79,6 @@ export class Compiler {
       }
     }
 
-    this.loadWorkerHandler()
-
     this.event.register('compilationFinished', (success: boolean, data: CompilationResult, source: SourceWithTarget, input: string, version: string) => {
       if (success && this.state.compilationStartTime) {
         this.event.trigger('compilationDuration', [(new Date().getTime()) - this.state.compilationStartTime])
@@ -103,19 +100,17 @@ export class Compiler {
     if (key === 'runs') this.state['runs'] = parseInt(value)
   }
 
-  async loadWorkerHandler(useSandbox = false) {
-    if (this.workerHandler && this.workerHandlerIsSandboxed === useSandbox) return
+  private async resolveWorkerHandler(useSandbox: boolean): Promise<EsWebWorkerHandlerInterface | null> {
     if (typeof (window) !== 'undefined' && Worker) {
       if (useSandbox) {
         const { SandboxedWorkerHandler } = await import('../lib/sandboxed-worker/sandboxed-worker-handler')
-        this.workerHandler = new SandboxedWorkerHandler()
-        this.workerHandlerIsSandboxed = true
+        return new SandboxedWorkerHandler()
       } else {
         const ESWebWorker = await import('../lib/es-web-worker/es-web-worker-handler')
-        this.workerHandler = new ESWebWorker.default()
-        this.workerHandlerIsSandboxed = false
+        return new ESWebWorker.default()
       }
     }
+    return null
   }
 
   /**
@@ -292,8 +287,8 @@ export class Compiler {
     }
     if (usingWorker) {
       const useSandbox = needsSandbox(url)
-      this.loadWorkerHandler(useSandbox).then(() => {
-        this.loadWorker(url)
+      this.resolveWorkerHandler(useSandbox).then((handler) => {
+        if (handler) this.loadWorker(url, handler, useSandbox)
       })
     } else {
       this.loadInternal(url)
@@ -331,9 +326,9 @@ export class Compiler {
    * @param url URL to load compiler from
    */
 
-  loadWorker(url: string): void {
-
-    this.state.worker = this.workerHandler.getWorker()
+  loadWorker(url: string, handler: EsWebWorkerHandlerInterface, isSandboxed: boolean): void {
+    this.workerHandlerIsSandboxed = isSandboxed
+    this.state.worker = handler.getWorker()
     const jobs: Record<'sources', SourceWithTarget>[] = []
 
     this.state.worker.addEventListener('message', (msg: Record<'data', MessageFromWorker>) => {
