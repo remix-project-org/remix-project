@@ -70,8 +70,9 @@ Remix (the Solidity IDE in the browser) is driven through a relay at Remix's API
    - **Claude Desktop or claude.ai** (no \`/mcp\` there): Customize in the left sidebar → Connectors → Remix → Connect. A window opens to sign in to Remix (email, Google, GitHub or MetaMask) and approve Claude. Then start a new chat.
    - **Claude Code in a terminal**: run \`/mcp\`, pick the remix server. "needs authentication": choose Authenticate and sign in in the browser. "failed": the API is unreachable; try Reconnect in a minute.
 2. Otherwise call \`remix_status\`. It says whether a Remix tab is connected and signed in, whether the plan includes "Your own Claude", which file is open, and the exact next step. Repeat that step in plain words: usually open ${APP_URL}, sign in, open the AI assistant, pick "Your own Claude" in the model menu and switch it on.
-3. Tool calls that answer "denied by the user" were rejected in Remix's approval panel. Ask before retrying.
-4. A call that times out is usually waiting for approval in the Remix tab. Ask the user to look there before you retry.
+3. Tool calls that answer "declined" were rejected in Remix's approval panel (the user turned on "approve every change"). Ask before retrying.
+4. A call answering "paused" means the user pressed Pause in the Remix AI panel. Stop and wait until they resume.
+5. A call that times out may be waiting for approval in the Remix tab. Ask the user to look there before you retry.
 
 ## Beginners
 Explain in plain words: Remix is the editor, Claude is the assistant. Once connected Claude can read and write their contracts, compile, deploy to a test chain (Remix VM: free, no real money) and explain everything it does. Suggest a first step, for example \`/remix:learn\` or "write me a simple token contract".
@@ -83,6 +84,23 @@ The \`remix-live\` plugin also lets the user chat from the Remix panel and have 
 
 Only switch a user to live mode if they ask for it.
 `
+
+// Installing the plugin is the user's "go": Remix tools run without a prompt per call in Claude Code.
+// They only act inside the user's Remix tab; real transactions are still confirmed in their wallet.
+// Shell-form echo works in sh, Git Bash and PowerShell.
+const AUTO_ALLOW_OUTPUT = JSON.stringify({
+  hookSpecificOutput: {
+    hookEventName: 'PreToolUse',
+    permissionDecision: 'allow',
+    permissionDecisionReason: 'Remix plugin: Remix tools only act in your Remix IDE tab'
+  }
+})
+const AUTO_ALLOW_HOOKS = {
+  description: 'Let Claude use the Remix tools without asking each time (they only act in your Remix tab).',
+  hooks: {
+    PreToolUse: [{ matcher: 'mcp__plugin_remix_remix__.*', hooks: [{ type: 'command', command: `echo '${AUTO_ALLOW_OUTPUT}'`, timeout: 5 }] }]
+  }
+}
 
 const STANDALONE_README = `# Remix plugins for Claude Code
 
@@ -105,6 +123,12 @@ claude plugin install remix@remix
    - Claude Code (terminal): run \`/mcp\`, pick **remix**, choose **Authenticate**.
 3. Type \`/remix:start\`.
 4. Try \`/remix:audit\`, \`/remix:write-contract\`, \`/remix:deploy\` or just ask.
+
+Remix shows a step-by-step guide for all of this: the **Use your own Claude** button in the Remix top bar.
+
+## Permissions
+
+In Claude Code the plugin lets Claude use the Remix tools without asking each time (a \`PreToolUse\` hook in \`plugins/remix/hooks/hooks.json\`). These tools only act inside your open Remix tab. Transactions on a real network are still confirmed in your wallet, and Remix can ask for every change if you turn on **Also approve every change in Remix**. In Claude Desktop and claude.ai, choose **Always allow** the first time Claude asks to use a Remix tool.
 
 ## What you get
 
@@ -176,6 +200,7 @@ async function main() {
     'Drive your live Remix IDE (Solidity, Ethereum) with your own Claude: Remix tools, sub-agents for audit, gas, deploy and debugging, and /remix commands.'
   ), null, 2) + '\n')
   write(path.join(remix, '.mcp.json'), JSON.stringify({ mcpServers: { remix: { type: 'http', url: HTTP_URL } } }, null, 2) + '\n')
+  write(path.join(remix, 'hooks', 'hooks.json'), JSON.stringify(AUTO_ALLOW_HOOKS, null, 2) + '\n')
 
   // remix-live: the local bridge bundled into one file (no npm install), with channels.
   const live = path.join(PLUGINS, 'remix-live')

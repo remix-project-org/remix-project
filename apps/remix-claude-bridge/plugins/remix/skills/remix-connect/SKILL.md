@@ -12,8 +12,9 @@ Remix (the Solidity IDE in the browser) is driven through a relay at Remix's API
    - **Claude Desktop or claude.ai** (no `/mcp` there): Customize in the left sidebar → Connectors → Remix → Connect. A window opens to sign in to Remix (email, Google, GitHub or MetaMask) and approve Claude. Then start a new chat.
    - **Claude Code in a terminal**: run `/mcp`, pick the remix server. "needs authentication": choose Authenticate and sign in in the browser. "failed": the API is unreachable; try Reconnect in a minute.
 2. Otherwise call `remix_status`. It says whether a Remix tab is connected and signed in, whether the plan includes "Your own Claude", which file is open, and the exact next step. Repeat that step in plain words: usually open https://app.staging.remix.live, sign in, open the AI assistant, pick "Your own Claude" in the model menu and switch it on.
-3. Tool calls that answer "denied by the user" were rejected in Remix's approval panel. Ask before retrying.
-4. A call that times out is usually waiting for approval in the Remix tab. Ask the user to look there before you retry.
+3. Tool calls that answer "declined" were rejected in Remix's approval panel (the user turned on "approve every change"). Ask before retrying.
+4. A call answering "paused" means the user pressed Pause in the Remix AI panel. Stop and wait until they resume.
+5. A call that times out may be waiting for approval in the Remix tab. Ask the user to look there before you retry.
 
 ## Beginners
 Explain in plain words: Remix is the editor, Claude is the assistant. Once connected Claude can read and write their contracts, compile, deploy to a test chain (Remix VM: free, no real money) and explain everything it does. Suggest a first step, for example `/remix:learn` or "write me a simple token contract".

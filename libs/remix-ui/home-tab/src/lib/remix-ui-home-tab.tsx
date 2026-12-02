@@ -141,6 +141,11 @@ contract HelloWorld {
     }
   }
 
+  const openClaudeWizard = () => {
+    plugin.call('remixAI', 'openClaudeWizard').catch(() => {})
+    plugin.call('matomo', 'trackEvent', 'hometab', 'claudeBridge', 'ctaClicked', undefined).catch(() => {})
+  }
+
   return (
     <div className="ht-root d-flex flex-column w-100" data-id="remixUIHTAll">
       <ThemeContext.Provider value={state.themeQuality}>
@@ -169,6 +174,14 @@ contract HelloWorld {
               <div className="ht-section-header">
                 <span className="ht-section-title"><FormattedMessage id="home.start" defaultMessage="Start" /></span>
               </div>
+              <button className="ht-claude-cta" data-id="homeTabClaudeBridge" onClick={openClaudeWizard}>
+                <span className="ht-claude-cta-icon"><i className="fa-solid fa-plug"></i></span>
+                <span className="ht-claude-cta-text">
+                  <strong>Use your own Claude</strong>
+                  <span>Let Claude Desktop or Claude Code build in Remix, on your Claude plan</span>
+                </span>
+                <i className="fa-solid fa-arrow-right ht-claude-cta-arrow"></i>
+              </button>
               <button className="ht-row ht-row-cta" data-id="landingPageImportFromTemplate" onClick={openTemplateSelection}>
                 <span className="ht-row-icon ht-row-icon-cta"><i className="fa-solid fa-plus"></i></span>
                 <span className="ht-row-text">

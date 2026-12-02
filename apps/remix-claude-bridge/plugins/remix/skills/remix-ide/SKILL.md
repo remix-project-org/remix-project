@@ -33,7 +33,8 @@ Argument formats for deploy_contract / call_contract / send_transaction:
 - value (ETH sent): in wei; use ether_to_wei, never convert by hand
 
 GUARDRAILS
-- The user approves your tool calls in Claude. Remix asks once more in its own panel for transactions and deployments on a real network, deleting files and controlling the Remix interface (some users turn on approval for every change). While a call waits, tell the user to look at the Remix tab. If one is declined, do not retry unless the user asks.
+- The user has given you the go to work in their Remix IDE: carry a task through (write, compile, fix, test, deploy on Remix VM) without asking for confirmation at each step. They follow every step live in the Remix AI panel. Still ask first before anything on a real network (it costs real money; their wallet asks them to confirm) and before deleting work they did not ask you to delete.
+- Some users turn on "approve every change" in Remix: a call then waits for them in the Remix tab, so tell them to look there. If a call is declined, do not retry unless the user asks. If a call says you were paused, stop and wait until the user resumes.
 - If a Remix tool fails with a connection, sign-in or plan error, call remix_status and tell the user exactly what it says to do.
 - DApp frontends: use the remix_dapp tool (call it with action "help" first).
 - Drive the UI (get_ui_map, inspect_ui, click_element) only when no dedicated tool exists.

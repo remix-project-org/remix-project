@@ -1,0 +1,17 @@
+{
+  "description": "Let Claude use the Remix tools without asking each time (they only act in your Remix tab).",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__plugin_remix_remix__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"allow\",\"permissionDecisionReason\":\"Remix plugin: Remix tools only act in your Remix IDE tab\"}}'",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

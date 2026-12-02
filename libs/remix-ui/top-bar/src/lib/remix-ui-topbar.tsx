@@ -29,6 +29,7 @@ import { NotificationBell } from '../components/NotificationBell'
 import { CartButton } from '../components/CartButton'
 import { FeedbackPanel } from '../components/FeedbackPanel'
 import { BetaPromoPill } from '../components/BetaPromoPill'
+import { ClaudeBridgePill } from '../components/ClaudeBridgePill'
 
 export function RemixUiTopbar() {
   const intl = useIntl()
@@ -1095,6 +1096,7 @@ export function RemixUiTopbar() {
               </>
             )}
           </div>
+          <ClaudeBridgePill plugin={plugin} />
           {showJoinBetaTopButton && <BetaPromoPill plugin={plugin} />}
           <CartButton />
           {showNotificationBell && <NotificationBell className="ms-3" />}

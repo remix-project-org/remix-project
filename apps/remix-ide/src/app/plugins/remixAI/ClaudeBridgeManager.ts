@@ -1,5 +1,6 @@
 import { remixAILogger, shouldRequireApproval, isConsentTool, getToolMetadata, type ToolApprovalRequest, REMIX_BRIDGE_PLAYBOOK, REMIX_BRIDGE_KNOWHOW_VERSION, listRemixBridgePrompts, getRemixBridgePrompt, REMIX_BRIDGE_PROMPTS, mapRemixAgentRequest } from '@remix/remix-ai-core'
 import type { RemixMCPServer } from '@remix/remix-ai-core'
+import { describeToolCall, type ClaudeActivityItem, type ClaudeActivityState } from './claudeActivity'
 
 /**
  * Browser end of the "Bring your own Claude" bridge.
@@ -8,8 +9,9 @@ import type { RemixMCPServer } from '@remix/remix-ai-core'
  * relay forwards MCP requests coming from the user's own agent (Claude Code,
  * via the local `@remix-project/claude-bridge` channel or the remote HTTP MCP
  * endpoint) to this tab, where they run through the in-browser RemixMCPServer
- * — the same tools RemixAI uses. Risky tools go through the IDE's normal
- * approval cards first. When "route chat" is on, prompts typed in the AI panel
+ * — the same tools RemixAI uses. By default Claude works without further
+ * prompts in Remix; with approvals set to 'always' each change goes through
+ * the IDE's normal approval cards first. When "route chat" is on, prompts typed in the AI panel
  * are sent to the agent instead of Remix's hosted models, and its replies are
  * streamed back into the chat.
  */
@@ -54,11 +56,16 @@ export interface ClaudeBridgeStatus {
   httpMcpUrl: string
   lastActivity: { tool: string; at: number; ok: boolean } | null
   toolCalls: number
-  /** 'onchain': ask only for real-network transactions, deletes and UI control; 'always': ask for every change. */
+  /** 'auto': Claude works without prompts in Remix (wallets still confirm real transactions); 'always': ask for every change. */
   approvals: ClaudeBridgeApprovals
+  /** Claude made a tool call in the last few seconds or one is running. */
+  working: boolean
+  paused: boolean
+  /** Set when an entry point (top bar, home tab) asked to open the connect wizard. */
+  wizardRequestedAt: number | null
 }
 
-export type ClaudeBridgeApprovals = 'onchain' | 'always'
+export type ClaudeBridgeApprovals = 'auto' | 'always'
 
 export interface ClaudeBridgeManagerDeps {
   plugin: {
@@ -74,6 +81,10 @@ const LS_ENABLED = 'remix.claudeBridge.enabled'
 const LS_ROUTE = 'remix.claudeBridge.routeChat'
 const LS_APPROVALS = 'remix.claudeBridge.approvals'
 const APPROVAL_TIMEOUT_MS = 5 * 60_000
+const ACTIVITY_MAX = 100
+/** Calls this close together belong to one working session. */
+const ACTIVITY_SESSION_GAP_MS = 10 * 60_000
+const WORKING_WINDOW_MS = 15_000
 const PREAPPROVAL_TTL_MS = 60_000
 const SNAPSHOT_MAX_FILES = 400
 const SNAPSHOT_MAX_BYTES = 4 * 1024 * 1024
@@ -160,13 +171,6 @@ const KNOWHOW_TOOLS = [
 ]
 const BRIDGE_TOOL_NAMES = new Set([...BRIDGE_TOOLS, ...KNOWHOW_TOOLS].map(t => t.name))
 const BRIDGE_SAFE_TOOLS = new Set(['workspace_snapshot', 'get_current_file', 'get_opened_files', 'get_contract_abi', 'remix_skills_list', 'remix_skill'])
-/**
- * Claude Code and Claude Desktop already ask the user before each tool call, so in the default
- * 'onchain' mode Remix only adds its own prompt where it knows something Claude does not:
- * the transaction goes to a real network, a file is deleted, or Claude takes over the UI.
- */
-const ALWAYS_CONFIRM_TOOLS = new Set(['file_delete', 'click_element', 'type_into_element', 'switch_model'])
-const ONCHAIN_TOOLS = new Set(['deploy_contract', 'send_transaction', 'call_contract', 'run_script'])
 /** Server tools the bridge runs itself, so edits land in the file instead of waiting in an editor diff. */
 const BRIDGE_OVERRIDE_TOOLS = new Set(['file_replace'])
 /** Large DApp-generator schemas (~5k tokens) are reached through remix_dapp instead of the tool list. */
@@ -201,6 +205,9 @@ const errText = (e: any) => typeof e === 'string' ? e : e?.message || e?.error |
 
 const ok = (payload: any) => ({ content: [{ type: 'text', text: typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2) }], isError: false })
 const fail = (message: string) => ({ content: [{ type: 'text', text: `Error: ${message}` }], isError: true })
+/** "Claude Code (plugin:remix:remix)" → "Claude Code"; unknown → "Claude". */
+const clientLabel = (client?: string) => String(client || '').replace(/\s*\(.*\)\s*$/, '').trim() || 'Claude'
+const resultText = (result: any) => String((result?.content || []).find((c: any) => c?.type === 'text')?.text || '').replace(/^Error:\s*/, '')
 
 function lsGet(key: string, fallback: boolean): boolean {
   try {
@@ -240,7 +247,13 @@ export class ClaudeBridgeManager {
   private agentPermissions = new Map<string, string>()
   /** Tools the user just allowed via Claude Code's own permission prompt; skips a second IDE prompt. */
   private preApproved = new Map<string, number>()
-  private approvalMode: ClaudeBridgeApprovals = 'onchain'
+  private approvalMode: ClaudeBridgeApprovals = 'auto'
+  private activity: ClaudeActivityItem[] = []
+  private paused = false
+  private sessionStartedAt: number | null = null
+  private lastCallAt = 0
+  private workingTimer: any = null
+  private wizardRequestedAt: number | null = null
 
   constructor(private deps: ClaudeBridgeManagerDeps) {
     this.enabled = lsGet(LS_ENABLED, false)
@@ -278,8 +291,39 @@ export class ClaudeBridgeManager {
   }
 
   setApprovals(mode: ClaudeBridgeApprovals): ClaudeBridgeStatus {
-    this.approvalMode = mode === 'always' ? 'always' : 'onchain'
+    this.approvalMode = mode === 'always' ? 'always' : 'auto'
     try { window.localStorage.setItem(LS_APPROVALS, this.approvalMode) } catch { /* private mode */ }
+    this.changed()
+    return this.getStatus()
+  }
+
+  /** While paused every tool call is refused with a message telling Claude to wait. */
+  setPaused(on: boolean): ClaudeBridgeStatus {
+    this.paused = !!on
+    this.activityChanged()
+    this.changed()
+    return this.getStatus()
+  }
+
+  getActivity(): ClaudeActivityState {
+    return {
+      items: this.activity,
+      working: this.isWorking(),
+      paused: this.paused,
+      sessionStartedAt: this.sessionStartedAt
+    }
+  }
+
+  clearActivity(): ClaudeActivityState {
+    this.activity = this.activity.filter(a => a.status === 'running')
+    this.sessionStartedAt = null
+    this.activityChanged()
+    return this.getActivity()
+  }
+
+  requestWizard(): ClaudeBridgeStatus {
+    this.wizardRequestedAt = Date.now()
+    this.deps.plugin.emit('claudeBridgeWizardRequested')
     this.changed()
     return this.getStatus()
   }
@@ -329,7 +373,10 @@ export class ClaudeBridgeManager {
       httpMcpUrl: `${base}/ide/mcp`,
       lastActivity: this.lastActivity,
       toolCalls: this.toolCalls,
-      approvals: this.approvalMode
+      approvals: this.approvalMode,
+      working: this.isWorking(),
+      paused: this.paused,
+      wizardRequestedAt: this.wizardRequestedAt
     }
   }
 
@@ -487,7 +534,7 @@ export class ClaudeBridgeManager {
       this.changed()
       break
     case 'rpc': {
-      const response = await this.handleRpc(msg.message, msg.source)
+      const response = await this.handleRpc(msg.message, msg.source, msg.client)
       this.send({ type: 'rpc_result', id: msg.id, response })
       break
     }
@@ -575,17 +622,11 @@ export class ClaudeBridgeManager {
     this.surfaceApproval(request)
   }
 
-  private async onRemixVM(): Promise<boolean> {
-    const provider = await this.deps.plugin.call('blockchain', 'getProvider').catch(() => '')
-    return /^vm-/i.test(String(provider || ''))
-  }
-
   private async requireApproval(toolName: string, args: any): Promise<boolean> {
+    // The user said "go" when connecting Claude; real transactions are still confirmed in their wallet
+    if (this.approvalMode === 'auto') return true
     if (BRIDGE_SAFE_TOOLS.has(toolName)) return true
-    if (!shouldRequireApproval(toolName, 'ask_risky')) return true
-    if (this.approvalMode === 'onchain' && !isConsentTool(toolName) && !ALWAYS_CONFIRM_TOOLS.has(toolName)) {
-      if (!ONCHAIN_TOOLS.has(toolName) || await this.onRemixVM()) return true
-    }
+    if (!shouldRequireApproval(toolName, 'ask_risky') && !isConsentTool(toolName)) return true
     const pre = this.preApproved.get(toolName)
     if (pre && pre > Date.now()) {
       this.preApproved.delete(toolName)
@@ -638,7 +679,7 @@ export class ClaudeBridgeManager {
 
   // -------------------------------------------------------------------- rpc
 
-  private async handleRpc(message: any, source?: string): Promise<any> {
+  private async handleRpc(message: any, source?: string, client?: string): Promise<any> {
     const id = message?.id
     // Remix know-how is served without the tool server so it is available as soon as the tab connects
     if (message.method === 'bridge/instructions') {
@@ -683,6 +724,11 @@ export class ClaudeBridgeManager {
       const isDapp = name === 'remix_dapp'
       const action: string = isDapp ? String(args.action || '') : name
       const callArgs = isDapp ? (args.args && typeof args.args === 'object' ? args.args : {}) : args
+      const item = this.startActivity(isDapp && action !== 'help' ? action : name, isDapp && action !== 'help' ? callArgs : args, clientLabel(client))
+      if (this.paused) {
+        this.endActivity(item, 'paused')
+        return { jsonrpc: '2.0', id, result: fail('The user paused you in the Remix IDE. Stop here, tell them what you were about to do, and wait until they press Resume in the Remix AI panel before using Remix tools again.') }
+      }
       let result: any
       try {
         const unknownDapp = isDapp && action !== 'help' && !DAPP_TOOL_NAMES.has(action)
@@ -700,9 +746,13 @@ export class ClaudeBridgeManager {
           result = res?.error ? fail(res.error.message) : res?.result
         }
         if (!UNCAPPED_TOOLS.has(action)) result = capResult(result, action)
+      } catch (e) {
+        this.endActivity(item, 'error', (e as any)?.message)
+        throw e
       } finally {
         if (inChat) this.deps.plugin.emit('onToolCall', { toolName: name, toolInput: args, status: 'end' })
       }
+      this.endActivity(item, result?.isError ? 'error' : 'ok', result?.isError ? resultText(result) : undefined)
       this.toolCalls++
       this.lastActivity = { tool: name, at: Date.now(), ok: !result?.isError }
       this.changed()
@@ -711,6 +761,48 @@ export class ClaudeBridgeManager {
     } catch (e: any) {
       return { jsonrpc: '2.0', id, result: fail(e?.message || String(e)) }
     }
+  }
+
+  // --------------------------------------------------------------- activity
+
+  private isWorking(): boolean {
+    return this.activity.some(a => a.status === 'running') || Date.now() - this.lastCallAt < WORKING_WINDOW_MS
+  }
+
+  private startActivity(tool: string, args: any, client: string): ClaudeActivityItem {
+    const now = Date.now()
+    const newSession = !this.sessionStartedAt || now - this.lastCallAt > ACTIVITY_SESSION_GAP_MS
+    if (newSession) {
+      this.sessionStartedAt = now
+      // Make it obvious that Claude took over: bring the AI panel (and its timeline) into view
+      this.deps.plugin.call('menuicons', 'select', 'remixaiassistant').catch(() => {})
+      this.deps.plugin.call('notification', 'toast', `${client} is working in your IDE. Follow along in the AI panel.`).catch(() => {})
+    }
+    const { label, detail } = describeToolCall(tool, args)
+    const item: ClaudeActivityItem = {
+      id: `a${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      tool, label, detail, status: 'running', client, startedAt: now
+    }
+    this.lastCallAt = now
+    this.activity = [...this.activity, item].slice(-ACTIVITY_MAX)
+    this.activityChanged()
+    this.changed()
+    return item
+  }
+
+  private endActivity(item: ClaudeActivityItem, status: ClaudeActivityItem['status'], error?: string) {
+    if (item.status !== 'running') return
+    this.lastCallAt = Date.now()
+    this.activity = this.activity.map(a => a.id === item.id ? { ...a, status, endedAt: Date.now(), error: error ? error.slice(0, 300) : undefined } : a)
+    item.status = status
+    this.activityChanged()
+    // Let the "working" indicator fall back to idle once Claude goes quiet
+    clearTimeout(this.workingTimer)
+    this.workingTimer = setTimeout(() => { this.activityChanged(); this.changed() }, WORKING_WINDOW_MS + 100)
+  }
+
+  private activityChanged() {
+    this.deps.plugin.emit('claudeBridgeActivity', this.getActivity())
   }
 
   private async waitForServer(): Promise<RemixMCPServer | undefined> {

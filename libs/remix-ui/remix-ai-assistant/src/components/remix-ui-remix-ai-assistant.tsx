@@ -25,6 +25,8 @@ import { ChatHistorySidebar } from './chatHistorySidebar'
 import { AIPanelBackButton } from './aiPanel'
 import AiChatPromptArea from './aiChatPromptArea'
 import { ClaudeBridgeCard, type ClaudeBridgeUiStatus } from './claudeBridgeCard'
+import { ClaudeActivityStrip, type ClaudeActivityUi } from './claudeActivityStrip'
+import { ClaudeConnectWizard } from './claudeConnectWizard'
 import { CooldownBanner } from './cooldownBanner'
 import { ChatNoticeStrip, type ChatNoticeDisplay, type ChatNoticeActionDisplay } from './chatNoticeStrip'
 import { useModelAccess } from '../hooks/useModelAccess'
@@ -319,6 +321,11 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   // "Bring your own Claude": chat routed to the user's local Claude Code.
   const [claudeBridge, setClaudeBridge] = useState<ClaudeBridgeUiStatus | null>(null)
   const claudeBridgeActiveRef = useRef(false)
+  const [claudeActivity, setClaudeActivity] = useState<ClaudeActivityUi | null>(null)
+  const [claudeWizardOpen, setClaudeWizardOpen] = useState(false)
+  const [claudePromoDismissed, setClaudePromoDismissed] = useState(() => {
+    try { return window.localStorage.getItem('remix.claudePromo.dismissed') === '1' } catch { return false }
+  })
   claudeBridgeActiveRef.current = !!claudeBridge?.chatActive
   const [apiKeyError, setApiKeyError] = useState<ApiKeyErrorEvent | null>(null)
   const [themeTracker, setThemeTracker] = useState<{ name: string } | null>(() => ({ name: getSystemThemeFallback() }))
@@ -3259,23 +3266,51 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
 
   useEffect(() => {
     props.plugin.on('remixAI', 'claudeBridgeStatusChanged', (status: ClaudeBridgeUiStatus) => setClaudeBridge(status))
-    props.plugin.call('remixAI', 'getClaudeBridgeStatus' as any).then(setClaudeBridge).catch(() => {})
-    return () => props.plugin.off('remixAI', 'claudeBridgeStatusChanged')
+    props.plugin.on('remixAI', 'claudeBridgeActivity' as any, (activity: ClaudeActivityUi) => setClaudeActivity(activity))
+    props.plugin.on('remixAI', 'claudeBridgeWizardRequested' as any, () => setClaudeWizardOpen(true))
+    props.plugin.call('remixAI', 'getClaudeBridgeStatus' as any).then((status: ClaudeBridgeUiStatus) => {
+      setClaudeBridge(status)
+      // The wizard can be requested (top bar, Home) before this panel has mounted
+      if (status?.wizardRequestedAt && Date.now() - status.wizardRequestedAt < 10_000) setClaudeWizardOpen(true)
+    }).catch(() => {})
+    props.plugin.call('remixAI', 'getClaudeBridgeActivity' as any).then(setClaudeActivity).catch(() => {})
+    return () => {
+      props.plugin.off('remixAI', 'claudeBridgeStatusChanged')
+      props.plugin.off('remixAI', 'claudeBridgeActivity' as any)
+      props.plugin.off('remixAI', 'claudeBridgeWizardRequested' as any)
+    }
   }, [props.plugin])
+
+  const enableClaudeBridge = useCallback(() => {
+    props.plugin.call('remixAI', 'enableClaudeBridge' as any).then(setClaudeBridge).catch(() => {})
+  }, [props.plugin])
+  const setClaudeApprovals = useCallback((mode: 'auto' | 'always') => {
+    props.plugin.call('remixAI', 'setClaudeBridgeApprovals' as any, mode).then(setClaudeBridge).catch(() => {})
+  }, [props.plugin])
+  const openClaudePlans = useCallback(() => {
+    setShowModelSelector(false)
+    props.plugin.call('planManager' as any, 'open', { reason: 'feature-required', requiredFeature: 'ai:claude-bridge' }).catch(() => {})
+  }, [props.plugin])
+  const openClaudeWizard = useCallback(() => {
+    setShowModelSelector(false)
+    setClaudeWizardOpen(true)
+  }, [])
+  const dismissClaudePromo = useCallback(() => {
+    setClaudePromoDismissed(true)
+    try { window.localStorage.setItem('remix.claudePromo.dismissed', '1') } catch { /* private mode */ }
+  }, [])
 
   const claudeBridgeCard = (
     <ClaudeBridgeCard
       status={claudeBridge}
-      onEnable={() => { props.plugin.call('remixAI', 'enableClaudeBridge' as any).then(setClaudeBridge).catch(() => {}) }}
+      onEnable={enableClaudeBridge}
       onDisable={() => { props.plugin.call('remixAI', 'disableClaudeBridge' as any).then(setClaudeBridge).catch(() => {}) }}
       onRouteChat={(on) => { props.plugin.call('remixAI', 'setClaudeBridgeRouteChat' as any, on).then(setClaudeBridge).catch(() => {}) }}
-      onApprovals={(mode) => { props.plugin.call('remixAI', 'setClaudeBridgeApprovals' as any, mode).then(setClaudeBridge).catch(() => {}) }}
+      onApprovals={setClaudeApprovals}
       onRotateToken={() => { props.plugin.call('remixAI', 'rotateClaudeBridgeToken' as any).catch(() => {}) }}
       onRevokeGrant={(id) => { props.plugin.call('remixAI', 'revokeClaudeBridgeGrant' as any, id).catch(() => {}) }}
-      onUpgrade={() => {
-        setShowModelSelector(false)
-        props.plugin.call('planManager' as any, 'open', { reason: 'feature-required', requiredFeature: 'ai:claude-bridge' }).catch(() => {})
-      }}
+      onUpgrade={openClaudePlans}
+      onOpenWizard={openClaudeWizard}
     />
   )
 
@@ -3588,6 +3623,21 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
       // whole panel when docked.
       const stripsEl = (
         <>
+          <ClaudeActivityStrip
+            activity={claudeActivity}
+            onPause={(paused) => { props.plugin.call('remixAI', 'setClaudeBridgePaused' as any, paused).catch(() => {}) }}
+            onClear={() => { props.plugin.call('remixAI', 'clearClaudeBridgeActivity' as any).catch(() => {}) }}
+          />
+          {claudeBridge && !claudeBridge.enabled && !claudePromoDismissed && (
+            <div className="rai-panel-strip">
+              <div className="rai-claude-promo" data-id="claude-promo">
+                <i className="fas fa-plug rai-claude-promo__icon"></i>
+                <span className="rai-claude-promo__text"><b>Have a Claude plan?</b> Let Claude build in Remix.</span>
+                <button type="button" className="btn btn-sm rai-claude-promo__btn" data-id="claude-promo-open" onClick={openClaudeWizard}>Set up</button>
+                <button type="button" className="rai-claude-promo__close" aria-label="Dismiss" data-id="claude-promo-dismiss" onClick={dismissClaudePromo}><i className="fas fa-xmark"></i></button>
+              </div>
+            </div>
+          )}
           {cooldownDisplay && (
             <CooldownBanner
               display={cooldownDisplay}
@@ -3954,6 +4004,16 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
             </div>
           )}
 
+          <ClaudeConnectWizard
+            open={claudeWizardOpen}
+            status={claudeBridge}
+            activity={claudeActivity}
+            onClose={() => setClaudeWizardOpen(false)}
+            onEnable={enableClaudeBridge}
+            onApprovals={setClaudeApprovals}
+            onSignIn={handleSignIn}
+            onUpgrade={openClaudePlans}
+          />
         </div>
       )
       return props.isMaximized && maximizedHost ? createPortal(chatBody, maximizedHost) : chatBody

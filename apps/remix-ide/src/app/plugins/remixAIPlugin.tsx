@@ -35,7 +35,8 @@ const profile = {
     'getAllowedModels', 'setModelAccess',
     'isUsingOwnApiKey', 'getApiKeyStatus', 'fallbackToProxy',
     'getRouteStatus', 'audit_category_match', 'getCompletionStatus',
-    'enableClaudeBridge', 'disableClaudeBridge', 'getClaudeBridgeStatus', 'setClaudeBridgeRouteChat', 'setClaudeBridgeApprovals', 'rotateClaudeBridgeToken', 'revokeClaudeBridgeGrant'
+    'enableClaudeBridge', 'disableClaudeBridge', 'getClaudeBridgeStatus', 'setClaudeBridgeRouteChat', 'setClaudeBridgeApprovals', 'rotateClaudeBridgeToken', 'revokeClaudeBridgeGrant',
+    'getClaudeBridgeActivity', 'setClaudeBridgePaused', 'clearClaudeBridgeActivity', 'openClaudeWizard'
   ],
   events: [
     'modelChanged',
@@ -55,7 +56,7 @@ const profile = {
     'onInactivityTimeout', 'onModelUsed',
     'onStreamReplace', 'onModelDegraded', 'onTokenUsage',
     'requestCancelled',
-    'claudeBridgeStatusChanged'
+    'claudeBridgeStatusChanged', 'claudeBridgeActivity', 'claudeBridgeWizardRequested'
   ],
   icon: 'assets/img/remix-logo-blue.png',
   description: 'RemixAI provides AI services to Remix Web3.',
@@ -1474,8 +1475,26 @@ export class RemixAIPlugin extends Plugin {
     return this.claudeBridge.setRouteChat(on)
   }
 
-  setClaudeBridgeApprovals(mode: 'onchain' | 'always') {
+  setClaudeBridgeApprovals(mode: 'auto' | 'always') {
     return this.claudeBridge.setApprovals(mode)
+  }
+
+  getClaudeBridgeActivity() {
+    return this.claudeBridge.getActivity()
+  }
+
+  setClaudeBridgePaused(on: boolean) {
+    return this.claudeBridge.setPaused(on)
+  }
+
+  clearClaudeBridgeActivity() {
+    return this.claudeBridge.clearActivity()
+  }
+
+  /** Opens the AI panel with the "Use your own Claude" setup wizard (top bar, home tab, AI panel). */
+  async openClaudeWizard() {
+    await this.call('menuicons', 'select', 'remixaiassistant').catch(() => {})
+    return this.claudeBridge.requestWizard()
   }
 
   rotateClaudeBridgeToken() {

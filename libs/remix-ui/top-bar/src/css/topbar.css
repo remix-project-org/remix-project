@@ -461,3 +461,29 @@ span.btn.btn-sm.border.border-secondary {
     left: 128%;
   }
 }
+
+/* "Use your own Claude" pill */
+.claude-pill {
+  cursor: pointer;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.24rem 0.62rem;
+  border-radius: 999px;
+  border: 1px solid rgba(217, 119, 87, 0.6);
+  color: #D97757;
+  background: rgba(217, 119, 87, 0.1);
+  white-space: nowrap;
+  user-select: none;
+  transition: background 0.2s ease, transform 0.18s ease;
+}
+.claude-pill:hover { background: rgba(217, 119, 87, 0.2); transform: translateY(-1px); }
+.claude-pill--promo { background: #D97757; color: #fff; border-color: #D97757; }
+.claude-pill--promo:hover { background: #D97757; filter: brightness(1.08); }
+.claude-pill-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bs-success, #2fbf71); }
+.claude-pill--working .claude-pill-dot { background: #D97757; animation: claude-pill-pulse 1.4s ease-in-out infinite; }
+.claude-pill--paused .claude-pill-dot { background: var(--bs-warning, #ffc107); }
+@keyframes claude-pill-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(217, 119, 87, 0.6); }
+  70% { box-shadow: 0 0 0 6px rgba(217, 119, 87, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(217, 119, 87, 0); }
+}
