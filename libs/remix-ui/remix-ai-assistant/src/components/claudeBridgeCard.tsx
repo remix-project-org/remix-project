@@ -11,6 +11,8 @@ export interface ClaudeBridgeUiStatus {
   tokenExpiresInDays: number | null
   agents: { id: string; client: string; version?: string; channels: boolean; cwd?: string; connectedAt: number }[]
   grants?: { id: string; clientName: string; redirectHost: string; createdAt: number; lastUsedAt: number }[]
+  revokingGrants?: string[]
+  grantError?: string | null
   error: string | null
   agentRelayUrl: string
   httpMcpUrl: string
@@ -73,7 +75,7 @@ function CopyLine({ label, text, dataId }: { label: string; text: string; dataId
         <code
           className="small px-2 py-1 rounded flex-grow-1 border"
           style={{
-            wordBreak: 'break-all',
+            overflowWrap: 'anywhere',
             whiteSpace: 'pre-wrap',
             background: 'var(--bs-body-bg)',
             color: 'var(--bs-body-color)',
@@ -106,6 +108,7 @@ function CopyLine({ label, text, dataId }: { label: string; text: string; dataId
 export function ClaudeBridgeCard({ status, onEnable, onDisable, onRouteChat, onApprovals, onRevokeGrant, onUpgrade }: Props) {
   const [showSetup, setShowSetup] = useState(false)
   const [tab, setTab] = useState<SetupTab>('desktop')
+  const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null)
   const enabled = !!status?.enabled
   const state = status?.state || 'off'
   const channelAgent = status?.agents.find(a => a.channels)
@@ -214,15 +217,31 @@ export function ClaudeBridgeCard({ status, onEnable, onDisable, onRouteChat, onA
           {grants.length > 0 && (
             <div className="mt-2" data-id="claude-bridge-grants">
               <div className="small text-muted mb-1">Connected apps</div>
-              {grants.map(g => (
-                <div key={g.id} className="d-flex align-items-center justify-content-between small py-1" data-id="claude-bridge-grant" data-grant={g.id}>
-                  <span title={`Connected ${new Date(g.createdAt).toLocaleString()}`}>
-                    {Date.now() - g.lastUsedAt < RECENT_MS ? <span className="text-success">● </span> : null}
-                    {g.clientName} <span className="text-muted">· {g.redirectHost} · {ago(g.lastUsedAt)}</span>
-                  </span>
-                  <button type="button" className="btn btn-link btn-sm p-0 small text-danger" data-id="claude-bridge-grant-revoke" onClick={() => onRevokeGrant(g.id)}>Disconnect</button>
-                </div>
-              ))}
+              {grants.map(g => {
+                const revoking = status?.revokingGrants?.includes(g.id)
+                return (
+                  <div key={g.id} className="d-flex align-items-center justify-content-between small py-1" data-id="claude-bridge-grant" data-grant={g.id}>
+                    <span className="min-w-0 text-truncate" title={`Connected ${new Date(g.createdAt).toLocaleString()}`}>
+                      {Date.now() - g.lastUsedAt < RECENT_MS ? <span className="text-success">● </span> : null}
+                      {g.clientName} <span className="text-muted">· {g.redirectHost} · {ago(g.lastUsedAt)}</span>
+                    </span>
+                    {revoking ? (
+                      <span className="text-muted flex-shrink-0 ms-2" data-id="claude-bridge-grant-revoking"><i className="fas fa-spinner fa-spin me-1"></i>Disconnecting…</span>
+                    ) : confirmRevoke === g.id ? (
+                      <span className="flex-shrink-0 ms-2">
+                        <button type="button" className="btn btn-link btn-sm p-0 small text-danger fw-bold" data-id="claude-bridge-grant-revoke-confirm" onClick={() => { setConfirmRevoke(null); onRevokeGrant(g.id) }}>Disconnect</button>
+                        <button type="button" className="btn btn-link btn-sm p-0 small text-muted ms-2" data-id="claude-bridge-grant-revoke-cancel" onClick={() => setConfirmRevoke(null)}>Cancel</button>
+                      </span>
+                    ) : (
+                      <button type="button" className="btn btn-link btn-sm p-0 small text-danger flex-shrink-0 ms-2" data-id="claude-bridge-grant-revoke" title="Remove this app's access to Remix. It will need to sign in again." onClick={() => setConfirmRevoke(g.id)}>Disconnect</button>
+                    )}
+                  </div>
+                )
+              })}
+              {confirmRevoke && grants.some(g => g.id === confirmRevoke) && (
+                <div className="small text-muted" data-id="claude-bridge-grant-revoke-hint">Claude loses access to Remix until you connect it again.</div>
+              )}
+              {status?.grantError && <div className="small text-danger" data-id="claude-bridge-grant-error">{status.grantError}</div>}
             </div>
           )}
         </>

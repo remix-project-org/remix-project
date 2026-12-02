@@ -133,7 +133,7 @@ export default function AiChatPromptArea(props: AiChatPromptAreaProps) {
           ref={props.menuRef}
         >
           <div className="rai-mm-top flex-shrink-0">
-            <span className="rai-mm-title">Select a model</span>
+            <span className="rai-mm-title">{props.hideModelList ? 'AI assistant' : 'Select a model'}</span>
             {props.onAddApiKeyClick && !props.hideModelList && (
               <button
                 type="button"

@@ -43,6 +43,9 @@ export interface ClaudeBridgeStatus {
   tokenExpiresInDays: number | null
   agents: ClaudeBridgeAgent[]
   grants: ClaudeBridgeGrant[]
+  /** Grants with a disconnect request in flight. */
+  revokingGrants: string[]
+  grantError: string | null
   userId: string | null
   feature: string | null
   error: string | null
@@ -220,6 +223,8 @@ export class ClaudeBridgeManager {
   private tokenExpiresInDays: number | null = null
   private agents: ClaudeBridgeAgent[] = []
   private grants: ClaudeBridgeGrant[] = []
+  private revoking = new Set<string>()
+  private grantError: string | null = null
   private userId: string | null = null
   private feature: string | null = null
   private error: string | null = null
@@ -282,9 +287,15 @@ export class ClaudeBridgeManager {
   }
 
   revokeGrant(grantId: string) {
-    this.grants = this.grants.filter(g => g.id !== grantId)
+    // Keep the row until the gateway confirms, so a failed revoke can't look like it worked
+    if (!this.send({ type: 'revoke_grant', grantId })) {
+      this.grantError = 'Not connected to Remix right now. Try again in a moment.'
+      this.changed()
+      return
+    }
+    this.revoking.add(grantId)
+    this.grantError = null
     this.changed()
-    this.send({ type: 'revoke_grant', grantId })
   }
 
   /** Chat goes to the user's agent instead of hosted models. */
@@ -304,6 +315,8 @@ export class ClaudeBridgeManager {
       tokenExpiresInDays: this.tokenExpiresInDays,
       agents: this.agents,
       grants: this.grants,
+      revokingGrants: [...this.revoking],
+      grantError: this.grantError,
       userId: this.userId,
       feature: this.feature,
       error: this.error,
@@ -466,6 +479,7 @@ export class ClaudeBridgeManager {
     }
     case 'grants':
       this.grants = Array.isArray(msg.grants) ? msg.grants : []
+      this.revoking.clear()
       this.changed()
       break
     case 'rpc': {
@@ -491,7 +505,10 @@ export class ClaudeBridgeManager {
     }
     case 'error':
       remixAILogger.warn('[ClaudeBridge] relay error:', msg.message || msg.error)
-      if (msg.code === 'feature_required') this.setState('forbidden', msg.message)
+      if (msg.error === 'revoke_failed') {
+        this.grantError = msg.message || 'Could not disconnect this app.'
+        this.changed()
+      } else if (msg.code === 'feature_required') this.setState('forbidden', msg.message)
       else if (msg.error === 'no_channel_agent') this.finishChat('Claude Code is not connected in channel mode.')
       break
     }
