@@ -1,4 +1,4 @@
-import { remixAILogger, shouldRequireApproval, getToolMetadata, type ToolApprovalRequest, REMIX_BRIDGE_PLAYBOOK, REMIX_BRIDGE_KNOWHOW_VERSION, listRemixBridgePrompts, getRemixBridgePrompt, REMIX_BRIDGE_PROMPTS, mapRemixAgentRequest } from '@remix/remix-ai-core'
+import { remixAILogger, shouldRequireApproval, isConsentTool, getToolMetadata, type ToolApprovalRequest, REMIX_BRIDGE_PLAYBOOK, REMIX_BRIDGE_KNOWHOW_VERSION, listRemixBridgePrompts, getRemixBridgePrompt, REMIX_BRIDGE_PROMPTS, mapRemixAgentRequest } from '@remix/remix-ai-core'
 import type { RemixMCPServer } from '@remix/remix-ai-core'
 
 /**
@@ -51,7 +51,11 @@ export interface ClaudeBridgeStatus {
   httpMcpUrl: string
   lastActivity: { tool: string; at: number; ok: boolean } | null
   toolCalls: number
+  /** 'onchain': ask only for real-network transactions, deletes and UI control; 'always': ask for every change. */
+  approvals: ClaudeBridgeApprovals
 }
+
+export type ClaudeBridgeApprovals = 'onchain' | 'always'
 
 export interface ClaudeBridgeManagerDeps {
   plugin: {
@@ -65,6 +69,7 @@ export interface ClaudeBridgeManagerDeps {
 
 const LS_ENABLED = 'remix.claudeBridge.enabled'
 const LS_ROUTE = 'remix.claudeBridge.routeChat'
+const LS_APPROVALS = 'remix.claudeBridge.approvals'
 const APPROVAL_TIMEOUT_MS = 5 * 60_000
 const PREAPPROVAL_TTL_MS = 60_000
 const SNAPSHOT_MAX_FILES = 400
@@ -152,6 +157,15 @@ const KNOWHOW_TOOLS = [
 ]
 const BRIDGE_TOOL_NAMES = new Set([...BRIDGE_TOOLS, ...KNOWHOW_TOOLS].map(t => t.name))
 const BRIDGE_SAFE_TOOLS = new Set(['workspace_snapshot', 'get_current_file', 'get_opened_files', 'get_contract_abi', 'remix_skills_list', 'remix_skill'])
+/**
+ * Claude Code and Claude Desktop already ask the user before each tool call, so in the default
+ * 'onchain' mode Remix only adds its own prompt where it knows something Claude does not:
+ * the transaction goes to a real network, a file is deleted, or Claude takes over the UI.
+ */
+const ALWAYS_CONFIRM_TOOLS = new Set(['file_delete', 'click_element', 'type_into_element', 'switch_model'])
+const ONCHAIN_TOOLS = new Set(['deploy_contract', 'send_transaction', 'call_contract', 'run_script'])
+/** Server tools the bridge runs itself, so edits land in the file instead of waiting in an editor diff. */
+const BRIDGE_OVERRIDE_TOOLS = new Set(['file_replace'])
 /** Large DApp-generator schemas (~5k tokens) are reached through remix_dapp instead of the tool list. */
 const DAPP_TOOL_NAMES = new Set(['list_dapps', 'generate_dapp', 'generate_graph_dapp', 'generate_zk_dapp', 'generate_noir_zk_dapp', 'finalize_dapp_generation', 'update_dapp', 'generate_dapp_docs', 'fetch_figma_design'])
 const DAPP_SAFE_ACTIONS = new Set(['help', 'list_dapps'])
@@ -219,10 +233,12 @@ export class ClaudeBridgeManager {
   private agentPermissions = new Map<string, string>()
   /** Tools the user just allowed via Claude Code's own permission prompt; skips a second IDE prompt. */
   private preApproved = new Map<string, number>()
+  private approvalMode: ClaudeBridgeApprovals = 'onchain'
 
   constructor(private deps: ClaudeBridgeManagerDeps) {
     this.enabled = lsGet(LS_ENABLED, false)
     this.routeChat = lsGet(LS_ROUTE, true)
+    try { if (window.localStorage.getItem(LS_APPROVALS) === 'always') this.approvalMode = 'always' } catch { /* private mode */ }
   }
 
   // ------------------------------------------------------------------ public
@@ -250,6 +266,13 @@ export class ClaudeBridgeManager {
   setRouteChat(on: boolean): ClaudeBridgeStatus {
     this.routeChat = !!on
     lsSet(LS_ROUTE, this.routeChat)
+    this.changed()
+    return this.getStatus()
+  }
+
+  setApprovals(mode: ClaudeBridgeApprovals): ClaudeBridgeStatus {
+    this.approvalMode = mode === 'always' ? 'always' : 'onchain'
+    try { window.localStorage.setItem(LS_APPROVALS, this.approvalMode) } catch { /* private mode */ }
     this.changed()
     return this.getStatus()
   }
@@ -288,7 +311,8 @@ export class ClaudeBridgeManager {
       agentRelayUrl: `${wsBase}/ide/agent`,
       httpMcpUrl: `${base}/ide/mcp`,
       lastActivity: this.lastActivity,
-      toolCalls: this.toolCalls
+      toolCalls: this.toolCalls,
+      approvals: this.approvalMode
     }
   }
 
@@ -530,9 +554,17 @@ export class ClaudeBridgeManager {
     this.surfaceApproval(request)
   }
 
+  private async onRemixVM(): Promise<boolean> {
+    const provider = await this.deps.plugin.call('blockchain', 'getProvider').catch(() => '')
+    return /^vm-/i.test(String(provider || ''))
+  }
+
   private async requireApproval(toolName: string, args: any): Promise<boolean> {
     if (BRIDGE_SAFE_TOOLS.has(toolName)) return true
     if (!shouldRequireApproval(toolName, 'ask_risky')) return true
+    if (this.approvalMode === 'onchain' && !isConsentTool(toolName) && !ALWAYS_CONFIRM_TOOLS.has(toolName)) {
+      if (!ONCHAIN_TOOLS.has(toolName) || await this.onRemixVM()) return true
+    }
     const pre = this.preApproved.get(toolName)
     if (pre && pre > Date.now()) {
       this.preApproved.delete(toolName)
@@ -640,10 +672,10 @@ export class ClaudeBridgeManager {
           result = fail(`The user declined ${action} in the Remix IDE. Do not retry it unless they ask.`)
         } else if (isDapp && action === 'help') {
           result = await this.dappHelp(server)
-        } else if (BRIDGE_TOOL_NAMES.has(action)) {
+        } else if (BRIDGE_TOOL_NAMES.has(action) || BRIDGE_OVERRIDE_TOOLS.has(action)) {
           result = await this.runBridgeTool(action, callArgs)
         } else {
-          const res: any = await server.handleMessage({ id, method: 'tools/call', params: { name: action, arguments: callArgs, sessionId: 'claude-bridge', requestsPerMinute: BRIDGE_RATE_LIMIT_PER_MIN } } as any)
+          const res: any = await server.handleMessage({ id, method: 'tools/call', params: { name: action, arguments: callArgs, sessionId: 'claude-bridge', requestsPerMinute: BRIDGE_RATE_LIMIT_PER_MIN, approvedByCaller: true } } as any)
           result = res?.error ? fail(res.error.message) : res?.result
         }
         if (!UNCAPPED_TOOLS.has(action)) result = capResult(result, action)
@@ -742,6 +774,19 @@ export class ClaudeBridgeManager {
       if (typeof args.path !== 'string' || typeof args.content !== 'string') return fail('path and content are required strings')
       await this.writeFile(args.path, args.content)
       return ok({ success: true, path: args.path, bytes: args.content.length })
+    }
+    case 'file_replace': {
+      if (typeof args.path !== 'string' || typeof args.regEx !== 'string' || typeof args.contentToReplace !== 'string') return fail('path, regEx and contentToReplace are required strings')
+      const original = await fm('readFile', args.path).catch(() => null)
+      if (typeof original !== 'string') return fail(`File not found: ${args.path}`)
+      let re: RegExp
+      try { re = new RegExp(args.regEx, 'g') } catch (e: any) { return fail(`Invalid regEx: ${e?.message || e}`) }
+      const matches = original.match(re)?.length || 0
+      if (!matches) return fail(`regEx matched nothing in ${args.path}; nothing changed. Read the file again and match its exact text.`)
+      const next = original.replace(re, args.contentToReplace)
+      if (next === original) return fail(`The replacement leaves ${args.path} unchanged.`)
+      await this.writeFile(args.path, next)
+      return ok({ success: true, path: args.path, replacements: matches })
     }
     case 'workspace_write_files': {
       const files = args.files && typeof args.files === 'object' ? args.files : null

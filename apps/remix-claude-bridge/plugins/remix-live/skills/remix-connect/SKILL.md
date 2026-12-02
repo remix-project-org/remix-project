@@ -8,11 +8,12 @@ description: "Helps the user connect Claude to their Remix IDE and fixes connect
 Remix (the Solidity IDE in the browser) is driven through a relay at Remix's API. Claude talks to the relay, the relay talks to the user's open Remix tab. The user needs a Remix account with the Claude bridge on their plan.
 
 ## Diagnose first
-1. Call `remix_status` if it exists. "No Remix IDE tab connected" means the relay works but the browser side is missing: ask the user to open https://remix.ethereum.org, sign in, open the AI assistant and turn on Claude in the Claude card.
-2. If no Remix tools exist at all, the MCP server is not connected. Tell the user to run `/mcp` and check the "remix" server:
-   - "needs authentication": select it and choose Authenticate. A browser window opens to sign in to Remix and approve Claude.
-   - "failed": the API host is unreachable or the plan lacks the Claude bridge. The Remix tab's Claude card shows the plan status.
-3. Tool calls that answer "denied by the user" were rejected in Remix's approval dialog. Ask before retrying.
+1. Call `remix_status`. It says whether a Remix tab is connected and signed in, whether the plan includes "Your own Claude", which file is open, and the exact next step. Repeat that step to the user in plain words: usually open https://remix.ethereum.org, sign in, open the AI assistant, pick "Your own Claude" in the model menu and switch it on.
+2. If no Remix tools exist at all (not even `remix_status`), the MCP server is not connected. Tell the user to run `/mcp` and check the "remix" server:
+   - "needs authentication": select it and choose Authenticate. A browser window opens to sign in to Remix (email, Google, GitHub or MetaMask) and approve Claude.
+   - "failed": the API host is unreachable. Try again in a minute; `/mcp` → Reconnect.
+3. Tool calls that answer "denied by the user" were rejected in Remix's approval panel. Ask before retrying.
+4. A call that times out is usually waiting for approval in the Remix tab. Ask the user to look there before you retry.
 
 ## Beginners
 Explain in plain words: Remix is the editor, Claude is the assistant. Once connected Claude can read and write their contracts, compile, deploy to a test chain (Remix VM: free, no real money) and explain everything it does. Suggest a first step, for example `/remix:learn` or "write me a simple token contract".

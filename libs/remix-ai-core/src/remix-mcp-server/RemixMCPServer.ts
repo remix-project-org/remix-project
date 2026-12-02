@@ -387,7 +387,7 @@ export class RemixMCPServer extends EventEmitter implements IRemixMCPServer {
 
       // STEP 3: File Permision Check (for file operations)
       const fileOperations = ['file_write', 'file_create', 'file_delete', 'file_move', 'file_copy', 'file_replace'];
-      if (fileOperations.includes(call.name)) {
+      if (fileOperations.includes(call.name) && !call.approvedByCaller) {
         const filePath = call.arguments?.path || call.arguments?.filePath || call.arguments?.from || call.arguments?.source;
 
         if (filePath) {

@@ -1,6 +1,6 @@
 {
   "name": "remix-live",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Remix for Claude Code with live chat: everything in the remix plugin, plus messages typed in the Remix AI panel arrive in your Claude Code session (channels).",
   "author": {
     "name": "Remix Project",

@@ -52,6 +52,8 @@ export interface IMCPToolCall {
   sessionId?: string;
   /** Per-caller rate limit override (requests per minute). */
   requestsPerMinute?: number;
+  /** The caller ran its own approval step (e.g. the Claude bridge), so the file-write modal is skipped. */
+  approvedByCaller?: boolean;
 }
 
 export interface IMCPToolResult {

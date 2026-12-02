@@ -3335,3 +3335,15 @@ button.ai-change-line:hover {
 .chat-history-sidebar-header[data-theme="dark"] {
   background-color: #222336;
 }
+
+/* "Your own Claude" setup tabs: explicit colours so model-menu button styles don't invert them */
+.rai-claude-bridge .btn-group .btn.rai-cb-tab {
+  background: transparent;
+  color: var(--bs-body-color);
+  border: 1px solid var(--bs-secondary);
+}
+.rai-claude-bridge .btn-group .btn.rai-cb-tab.active {
+  background: var(--bs-primary);
+  border-color: var(--bs-primary);
+  color: #fff;
+}

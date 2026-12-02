@@ -20,7 +20,7 @@ import { CODE_REVIEWER_SUBAGENT_PROMPT } from '../inferencers/deepagent/prompts/
 import { WEB3_EDUCATOR_SUBAGENT_PROMPT } from '../inferencers/deepagent/prompts/subagents/web3EducatorPrompt'
 import { renderAudienceLabels, renderAudienceTargets } from '../helpers/auditTaxonomy'
 
-export const REMIX_BRIDGE_KNOWHOW_VERSION = '2'
+export const REMIX_BRIDGE_KNOWHOW_VERSION = '3'
 
 export const REMIX_ARGUMENT_FORMATS = `Argument formats for deploy_contract / call_contract / send_transaction:
 - address: 0x + 40 hex chars
@@ -34,7 +34,7 @@ export const REMIX_BRIDGE_PLAYBOOK = `You are connected to the user's live Remix
 WHERE THINGS LIVE
 - The workspace is in the browser, NOT on the local disk. Use the Remix tools, never local file or shell tools, for workspace files. Paths are workspace-relative (contracts/Token.sol, scripts/deploy.ts, tests/Token_test.sol).
 - "This file", "my contract", "what I have open": call get_current_file / get_opened_files first. open_file shows a file to the user.
-- Read with directory_list and file_read; for big files use grep_file and read_file_chunk instead of reading everything. Write with file_write (whole file), file_replace (targeted edit) or workspace_write_files (many files).
+- Read with directory_list and file_read; for big files use grep_file and read_file_chunk instead of reading everything. Write with file_write (whole file), file_replace (targeted edit: regEx is a JavaScript regular expression and every match is replaced, so escape special characters and make it specific) or workspace_write_files (many files).
 
 WORKFLOW
 1. Inspect before you edit. Keep changes small and verifiable.
@@ -52,7 +52,8 @@ KNOWLEDGE
 ${REMIX_ARGUMENT_FORMATS}
 
 GUARDRAILS
-- Risky actions (writes, deploys, transactions, deletes) may wait for the user to approve them in Remix. If one is declined, do not retry unless the user asks.
+- The user approves your tool calls in Claude. Remix asks once more in its own panel for transactions and deployments on a real network, deleting files and controlling the Remix interface (some users turn on approval for every change). While a call waits, tell the user to look at the Remix tab. If one is declined, do not retry unless the user asks.
+- If a Remix tool fails with a connection, sign-in or plan error, call remix_status and tell the user exactly what it says to do.
 - DApp frontends: use the remix_dapp tool (call it with action "help" first).
 - Drive the UI (get_ui_map, inspect_ui, click_element) only when no dedicated tool exists.
 - Remix also offers ready-made workflows as MCP prompts (audit, gas, debug, deploy, build a dApp, learn). In Claude Code with the Remix plugin, delegate long multi-step jobs to the remix-* sub-agents to keep this conversation small. Audits are the exception: run the coordinator yourself and start one remix-checklist-auditor per checklist in audits/<Contract>/ in parallel (the Remix plugin's audit command describes the steps).`
@@ -230,7 +231,20 @@ If a "${agent}" sub-agent is available (Claude Code with the Remix plugin), dele
 ${agentPrompt(agent)}`
 }
 
+const START_PROMPT = `Get me started with Remix.
+1) Call remix_status. If it is not ready, tell me in two or three short lines exactly what to do (open Remix, sign in, switch on "Your own Claude" in the AI assistant model menu, or upgrade), then stop and wait for me.
+2) When ready: look at what I have (get_current_file, then directory_list of the workspace root and contracts/) and say in one or two sentences what this workspace is.
+3) Offer three or four concrete next steps that fit what you found, for example: audit a contract (/remix:audit), write a new contract (/remix:write-contract), compile and fix (/remix:compile-fix), deploy and try it on the free Remix VM (/remix:deploy), build a web frontend (/remix:build-dapp), or learn Solidity (/remix:learn). If the workspace is empty, suggest writing a first contract.
+Keep the whole reply short. Do not change anything yet.`
+
 export const REMIX_BRIDGE_PROMPTS: RemixBridgePrompt[] = [
+  {
+    name: 'start',
+    title: 'Start (Remix)',
+    description: 'Check the connection to your Remix IDE and see what you can do next',
+    arguments: [],
+    render: () => START_PROMPT
+  },
   {
     name: 'audit',
     title: 'Audit contract (Remix)',
