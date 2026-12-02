@@ -10,7 +10,7 @@ Remix comprehensive audit (parallel). Work from the main conversation; do not ha
 Inputs: CONTRACT, FILE, CHECKLISTS (a folder audits/<CONTRACT>/ and optionally the checklist names), RUN, optional RESUME. When a Remix message gives them ("passing it these values verbatim"), use them exactly. Otherwise derive them: FILE = the given path or get_current_file; CONTRACT = the main contract name in FILE; CHECKLISTS = audits/<CONTRACT>/; RUN = run-<YYYY-MM-DD-HHMMSS> (local time).
 
 1) Discover: list the CHECKLISTS folder (directory_list / file_read) and collect every .md checklist in it. If RESUME is set, skip checklists that already have audit_reports/<CONTRACT>/<RUN>/<name>_security_audit_report.md.
-2) slither_scan FILE once. Keep a compact list of its findings (detector, impact, function, lines) to hand to every auditor.
+2) solidity_compile FILE first (slither_scan needs a compile result), then slither_scan FILE once. Keep a compact list of its findings (detector, impact, function, lines) to hand to every auditor.
 3) Fan out in ONE message with parallel Agent calls:
    - one remix-checklist-auditor per remaining checklist, passing CONTRACT, FILE, CHECKLIST (its path), RUN and the SLITHER list;
    - if there are no checklists at all: one remix-auditor (full security review, report audit_reports/<CONTRACT>/<RUN>/security_audit_report.md) plus remix-gas-optimizer and remix-code-reviewer, all told to write into audit_reports/<CONTRACT>/<RUN>/.
