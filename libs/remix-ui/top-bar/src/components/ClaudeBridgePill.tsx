@@ -45,14 +45,22 @@ export function ClaudeBridgePill({ plugin }: { plugin: any }) {
   }, [plugin])
 
   const ready = !!status?.enabled && status.state === 'connected'
-  const linked = ready && (!!status?.agents?.length || !!status?.grants?.some(g => Date.now() - g.lastUsedAt < RECENT_MS))
-  let mode: 'promo' | 'connected' | 'working' | 'paused' = 'promo'
+  const active = ready && (!!status?.agents?.length || !!status?.grants?.some(g => Date.now() - g.lastUsedAt < RECENT_MS))
+  const linked = ready && !!status?.grants?.length
+  let mode: 'promo' | 'linked' | 'active' | 'working' | 'paused' = 'promo'
   if (ready && status?.paused) mode = 'paused'
   else if (ready && status?.working) mode = 'working'
-  else if (linked) mode = 'connected'
+  else if (active) mode = 'active'
+  else if (linked) mode = 'linked'
 
-  const label = { promo: 'Use your own Claude', connected: 'Claude connected', working: 'Claude is working…', paused: 'Claude paused' }[mode]
-  const tip = mode === 'promo' ? 'Drive Remix with your Claude plan: step-by-step setup' : 'Open the Claude setup guide. Activity shows in the AI panel.'
+  const label = { promo: 'Use your own Claude', linked: 'Claude linked', active: 'Claude active', working: 'Claude is working…', paused: 'Claude paused' }[mode]
+  const tip = {
+    promo: 'Drive Remix with your Claude plan: step-by-step setup',
+    linked: 'A Claude app is linked to your account but hasn\'t used Remix in the last few minutes',
+    active: 'Claude used Remix in the last few minutes. Activity shows in the AI panel.',
+    working: 'Claude is working in your IDE. Follow along in the AI panel.',
+    paused: 'Claude is paused. Resume it in the AI panel.'
+  }[mode]
 
   return (
     <CustomTooltip placement="bottom" tooltipText={tip}>

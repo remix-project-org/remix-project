@@ -3671,6 +3671,9 @@ button.ai-change-line:hover {
 }
 .rcw-live--ok { border-style: solid; border-color: var(--bs-success, #2fbf71); background: rgba(47, 191, 113, 0.08); color: var(--bs-body-color, #d5d7e0); }
 .rcw-live--ok > i { color: var(--bs-success, #2fbf71); }
+.rcw-live--linked { border-style: solid; border-color: rgba(217, 119, 87, 0.6); background: rgba(217, 119, 87, 0.06); color: var(--bs-body-color, #d5d7e0); align-items: flex-start; flex-wrap: nowrap; }
+.rcw-live--linked > i { color: #D97757; margin-top: 3px; }
+.rcw-live-sub { display: block; margin-top: 4px; font-size: 12px; color: var(--bs-secondary-color, #a2a7c0); }
 .rcw-tasks { display: flex; flex-direction: column; gap: 6px; }
 .rcw-tips { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; margin-top: 16px; font-size: 12px; color: var(--bs-secondary-color, #a2a7c0); }
 .rcw-tips > div { display: flex; gap: 8px; }

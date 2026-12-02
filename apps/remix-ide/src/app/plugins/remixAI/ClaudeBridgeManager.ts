@@ -63,7 +63,11 @@ export interface ClaudeBridgeStatus {
   paused: boolean
   /** Set when an entry point (top bar, home tab) asked to open the connect wizard. */
   wizardRequestedAt: number | null
+  /** Claude apps that reached Remix through the gateway since this tab connected (latest first). */
+  seen: ClaudeBridgeSeen[]
 }
+
+export interface ClaudeBridgeSeen { client: string; grantId: string | null; at: number }
 
 export type ClaudeBridgeApprovals = 'auto' | 'always'
 
@@ -232,6 +236,7 @@ export class ClaudeBridgeManager {
   private tokenExpiresInDays: number | null = null
   private agents: ClaudeBridgeAgent[] = []
   private grants: ClaudeBridgeGrant[] = []
+  private seen: ClaudeBridgeSeen[] = []
   private revoking = new Set<string>()
   private grantError: string | null = null
   private userId: string | null = null
@@ -376,7 +381,8 @@ export class ClaudeBridgeManager {
       approvals: this.approvalMode,
       working: this.isWorking(),
       paused: this.paused,
-      wizardRequestedAt: this.wizardRequestedAt
+      wizardRequestedAt: this.wizardRequestedAt,
+      seen: this.seen
     }
   }
 
@@ -525,6 +531,14 @@ export class ClaudeBridgeManager {
       const hadChannel = this.agents.some(a => a.channels)
       this.agents = msg.agents || []
       if (hadChannel && !this.agents.some(a => a.channels)) this.finishChat('Claude Code disconnected.')
+      this.changed()
+      break
+    }
+    case 'client_seen': {
+      const at = Number(msg.at) || Date.now()
+      const entry: ClaudeBridgeSeen = { client: String(msg.client || 'Claude'), grantId: msg.grantId || null, at }
+      this.seen = [entry, ...this.seen.filter(x => (x.grantId || x.client) !== (entry.grantId || entry.client))].slice(0, 20)
+      if (entry.grantId) this.grants = this.grants.map(g => g.id === entry.grantId ? { ...g, lastUsedAt: Math.max(g.lastUsedAt, at) } : g)
       this.changed()
       break
     }

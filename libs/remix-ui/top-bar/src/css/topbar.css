@@ -482,6 +482,7 @@ span.btn.btn-sm.border.border-secondary {
 .claude-pill-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bs-success, #2fbf71); }
 .claude-pill--working .claude-pill-dot { background: #D97757; animation: claude-pill-pulse 1.4s ease-in-out infinite; }
 .claude-pill--paused .claude-pill-dot { background: var(--bs-warning, #ffc107); }
+.claude-pill--linked .claude-pill-dot { background: transparent; border: 1.5px solid #D97757; }
 @keyframes claude-pill-pulse {
   0% { box-shadow: 0 0 0 0 rgba(217, 119, 87, 0.6); }
   70% { box-shadow: 0 0 0 6px rgba(217, 119, 87, 0); }

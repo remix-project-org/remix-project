@@ -22,6 +22,7 @@ export interface ClaudeBridgeUiStatus {
   working?: boolean
   paused?: boolean
   wizardRequestedAt?: number | null
+  seen?: { client: string; grantId: string | null; at: number }[]
 }
 
 interface Props {
@@ -235,7 +236,7 @@ export function ClaudeBridgeCard({ status, onEnable, onDisable, onRouteChat, onA
                   <div key={g.id} className="d-flex align-items-center justify-content-between small py-1" data-id="claude-bridge-grant" data-grant={g.id}>
                     <span className="min-w-0 text-truncate" title={`Connected ${new Date(g.createdAt).toLocaleString()}`}>
                       {Date.now() - g.lastUsedAt < RECENT_MS ? <span className="text-success">● </span> : null}
-                      {g.clientName} <span className="text-muted">· {g.redirectHost} · {ago(g.lastUsedAt)}</span>
+                      {g.clientName} <span className="text-muted">· {g.redirectHost} · {Date.now() - g.lastUsedAt < RECENT_MS ? `active ${ago(g.lastUsedAt)}` : `linked, last active ${ago(g.lastUsedAt)}`}</span>
                     </span>
                     {revoking ? (
                       <span className="text-muted flex-shrink-0 ms-2" data-id="claude-bridge-grant-revoking"><i className="fas fa-spinner fa-spin me-1"></i>Disconnecting…</span>

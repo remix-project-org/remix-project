@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { CopyLine, PLUGIN_INSTALL_CMD, PLUGIN_MARKETPLACE_CMD, PLUGIN_MARKETPLACE_REPO, RECENT_MS, type ClaudeBridgeUiStatus } from './claudeBridgeCard'
+import { CopyLine, PLUGIN_INSTALL_CMD, PLUGIN_MARKETPLACE_CMD, PLUGIN_MARKETPLACE_REPO, type ClaudeBridgeUiStatus } from './claudeBridgeCard'
 import type { ClaudeActivityUi } from './claudeActivityStrip'
 
 type StepId = 'welcome' | 'account' | 'app' | 'connect' | 'permissions' | 'try'
@@ -16,8 +16,39 @@ const STEPS: { id: StepId; label: string }[] = [
 
 const LS_APP = 'remix.claudeWizard.app'
 
-const KNOWN_CLIENTS: Record<string, string> = { 'claude-code': 'Claude Code', 'claude-ai': 'Claude', 'claude': 'Claude' }
-const prettyClient = (name: string | null | undefined) => (name ? KNOWN_CLIENTS[name.toLowerCase()] || name : null)
+// Claude Code registers as "Claude Code (plugin:remix:remix)" with a localhost redirect; Claude Desktop / claude.ai as "Claude" on claude.ai
+const appOf = (name?: string | null, host?: string | null): ClaudeApp => {
+  if (/claude[\s-]?code/i.test(name || '')) return 'code'
+  if (/^claude(\.ai)?$/i.test((name || '').trim())) return 'desktop'
+  return /^(localhost|127\.|\[::1\])/.test(host || '') ? 'code' : 'desktop'
+}
+const APP_NAME: Record<ClaudeApp, string> = { code: 'Claude Code', desktop: 'Claude' }
+
+const ago = (t: number) => {
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000))
+  if (s < 90) return 'just now'
+  if (s < 3600) return `${Math.round(s / 60)} min ago`
+  if (s < 86400 * 2) return `${Math.round(s / 3600)} h ago`
+  return `${Math.round(s / 86400)} days ago`
+}
+
+type LinkState =
+  | { kind: 'live'; via: 'call' | 'request' | 'agent' } // reached Remix since the wizard opened
+  | { kind: 'new' } // finished sign-in since the wizard opened
+  | { kind: 'linked'; lastUsedAt: number } // authorized earlier, not heard from yet
+  | { kind: 'none' }
+
+/** What we actually know about the chosen Claude app, strongest evidence first. */
+function linkState(app: ClaudeApp, status: ClaudeBridgeUiStatus | null, activity: ClaudeActivityUi | null, since: number): LinkState {
+  const grants = (status?.grants || []).filter(g => appOf(g.clientName, g.redirectHost) === app)
+  if ((activity?.items || []).some(i => i.startedAt >= since && appOf(i.client) === app)) return { kind: 'live', via: 'call' }
+  if ((status?.seen || []).some(x => x.at >= since && appOf(x.client) === app)) return { kind: 'live', via: 'request' }
+  if (app === 'code' && (status?.agents || []).some(a => a.connectedAt >= since)) return { kind: 'live', via: 'agent' }
+  if (grants.some(g => g.createdAt >= since)) return { kind: 'new' }
+  if (grants.length) return { kind: 'linked', lastUsedAt: Math.max(...grants.map(g => g.lastUsedAt)) }
+  if (app === 'code' && (status?.agents || []).length) return { kind: 'live', via: 'agent' }
+  return { kind: 'none' }
+}
 
 const FIRST_TASKS = [
   'Write an ERC-20 token called RemixToken with tests, compile it and deploy it on Remix VM',
@@ -93,16 +124,13 @@ export function ClaudeConnectWizard({ open, status, activity, onClose, onEnable,
 
   const state = status?.state || 'off'
   const ready = !!status?.enabled && state === 'connected'
-  const grants = status?.grants || []
-  const agents = status?.agents || []
   const since = openedAt.current - 5_000
-  const newGrant = grants.find(g => g.createdAt >= since || g.lastUsedAt >= since)
-  const recentGrant = grants.find(g => Date.now() - g.lastUsedAt < RECENT_MS)
-  const sessionAction = (activity?.items || []).find(i => i.startedAt >= since)
-  const connected = prettyClient(newGrant?.clientName || agents[0]?.client || sessionAction?.client || recentGrant?.clientName)
+  const chosen: ClaudeApp = app || 'desktop'
+  const link = linkState(chosen, status, activity, since)
+  const connected = link.kind !== 'none'
   const firstActions = (activity?.items || []).filter(i => i.startedAt >= tryAt.current - 2_000)
   const latestAction = firstActions[firstActions.length - 1]
-  const appName = app === 'code' ? 'Claude Code' : 'Claude'
+  const appName = APP_NAME[chosen]
   const stepIndex = STEPS.findIndex(s => s.id === step)
 
   const go = (id: StepId) => setStep(id)
@@ -201,17 +229,31 @@ export function ClaudeConnectWizard({ open, status, activity, onClose, onEnable,
             </Num>
           </ol>
         )}
-        <div className={`rcw-live${connected ? ' rcw-live--ok' : ''}`} data-id="claude-wizard-connect-status" data-connected={connected ? 'true' : 'false'}>
-          {connected
-            ? <><i className="fas fa-circle-check me-2"></i><b>{connected}</b>&nbsp;is connected to Remix</>
-            : <><i className="fas fa-circle-notch fa-spin me-2"></i>Waiting for {appName} to connect…</>}
+        <div
+          className={`rcw-live${link.kind === 'live' || link.kind === 'new' ? ' rcw-live--ok' : link.kind === 'linked' ? ' rcw-live--linked' : ''}`}
+          data-id="claude-wizard-connect-status"
+          data-connected={connected ? 'true' : 'false'}
+          data-link={link.kind}
+        >
+          {link.kind === 'live' && <><i className="fas fa-circle-check me-2"></i><span><b>{appName}</b> just reached your Remix IDE. You're connected.</span></>}
+          {link.kind === 'new' && <><i className="fas fa-circle-check me-2"></i><span><b>{appName}</b> is now linked to your Remix account.</span></>}
+          {link.kind === 'linked' && (
+            <>
+              <i className="fas fa-link me-2"></i>
+              <span>
+                <b>{appName}</b> is already linked to your Remix account (last active {ago(link.lastUsedAt)}).
+                <span className="rcw-live-sub">To check it's live, ask {appName}: <i>"Can you see my Remix IDE?"</i> This turns green when it answers.</span>
+              </span>
+            </>
+          )}
+          {link.kind === 'none' && <><i className="fas fa-circle-notch fa-spin me-2"></i>Waiting for {appName} to connect…</>}
         </div>
       </>
     )
     footer = (
       <>
-        {!connected && <button type="button" className="btn btn-link btn-sm rcw-skip" data-id="claude-wizard-skip" onClick={() => go('permissions')}>I've done this</button>}
-        <button type="button" className="btn rcw-primary" data-id="claude-wizard-next" disabled={!connected} onClick={() => go('permissions')}>Next<i className="fas fa-arrow-right ms-2"></i></button>
+        {!connected && <button type="button" className="btn btn-link btn-sm rcw-skip" data-id="claude-wizard-skip" onClick={() => go('permissions')}>Skip, already done</button>}
+        <button type="button" className="btn rcw-primary" data-id="claude-wizard-next" disabled={!connected} onClick={() => go('permissions')}>{link.kind === 'linked' ? 'Continue' : 'Next'}<i className="fas fa-arrow-right ms-2"></i></button>
       </>
     )
   } else if (step === 'permissions') {
