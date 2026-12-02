@@ -358,6 +358,7 @@ module.exports = {
     browser
       .url('http://127.0.0.1:8080/#version=https://binaries.soliditylang.org/wasm/soljson-v0.8.30+commit.73712a01.js&optimize=false')
       .refresh()
+      .hideToolTips()
       // Wait for the app to be ready, but skip compilerloaded — it won't fire until after
       // the security modal is dismissed (the modal blocks the URL-based compiler from loading).
       .waitForElementPresent({ selector: "//span[@data-id='typesloaded']", locateStrategy: 'xpath', timeout: 60000 })
