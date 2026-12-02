@@ -89,15 +89,13 @@ function CopyLine({ label, text, dataId }: { label: string; text: string; dataId
   )
 }
 
-export function ClaudeBridgeCard({ status, onEnable, onDisable, onRouteChat, onApprovals, onRotateToken, onRevokeGrant, onUpgrade }: Props) {
+export function ClaudeBridgeCard({ status, onEnable, onDisable, onRouteChat, onApprovals, onRevokeGrant, onUpgrade }: Props) {
   const [showSetup, setShowSetup] = useState(false)
-  const [showLive, setShowLive] = useState(false)
   const [tab, setTab] = useState<SetupTab>('desktop')
   const enabled = !!status?.enabled
   const state = status?.state || 'off'
   const channelAgent = status?.agents.find(a => a.channels)
   const anyAgent = status?.agents[0]
-  const token = status?.bridgeToken || ''
   const grants = status?.grants || []
   const recentApp = grants.find(g => Date.now() - g.lastUsedAt < RECENT_MS)
   const setupOpen = showSetup || (state === 'connected' && !anyAgent && !grants.length)
@@ -185,33 +183,10 @@ export function ClaudeBridgeCard({ status, onEnable, onDisable, onRouteChat, onA
           )}
           {setupOpen && tab === 'code' && (
             <div className="mt-2" data-id="claude-bridge-setup">
-              <CopyLine label="1. Add the Remix plugins to Claude Code (once)" dataId="claude-bridge-cmd-marketplace" text={PLUGIN_MARKETPLACE_CMD} />
+              <CopyLine label="1. Add the Remix marketplace to Claude Code (once)" dataId="claude-bridge-cmd-marketplace" text={PLUGIN_MARKETPLACE_CMD} />
               <CopyLine label="2. Install the Remix plugin" dataId="claude-bridge-cmd-install" text={PLUGIN_INSTALL_CMD} />
               <CopyLine label="3. Start Claude Code and type /remix:start" dataId="claude-bridge-cmd-run" text="claude" />
               <div className="small text-muted mb-2">The first time, Claude Code asks you to sign in: run <b>/mcp</b>, pick <b>remix</b>, choose <b>Authenticate</b> and sign in with your Remix account. Keep this tab open: Claude works in it.</div>
-              <button type="button" className="btn btn-link btn-sm p-0 small" data-id="claude-bridge-live-toggle" onClick={() => setShowLive(!showLive)}>
-                {showLive ? 'Hide live chat setup' : 'Experimental: chat from this panel'}
-              </button>
-              {showLive && token && (
-                <div className="mt-2" data-id="claude-bridge-setup-live">
-                  <div className="small text-muted mb-2">Lets you type here and have your Claude Code session answer. Uses a research preview feature of Claude Code.</div>
-                  <CopyLine
-                    label="Install the live plugin with your token (run it again after New token)"
-                    dataId="claude-bridge-cmd-install-live"
-                    text={`claude plugin install remix-live@remix --config bridge_token=${token}`}
-                  />
-                  <CopyLine
-                    label="Start Claude Code with live chat"
-                    dataId="claude-bridge-cmd-run-live"
-                    text="claude --dangerously-load-development-channels plugin:remix-live@remix"
-                  />
-                  <CopyLine label="Your bridge token" dataId="claude-bridge-token" text={token} />
-                  <div className="small text-muted d-flex justify-content-between align-items-center">
-                    <span>Token valid {status.tokenExpiresInDays ?? 30} days. Keep it private.</span>
-                    <button type="button" className="btn btn-link btn-sm p-0 small" data-id="claude-bridge-rotate" onClick={onRotateToken}>New token</button>
-                  </div>
-                </div>
-              )}
             </div>
           )}
           {grants.length > 0 && (

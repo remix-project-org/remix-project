@@ -100,10 +100,9 @@ claude plugin install remix@remix
 2. Start \`claude\` and type \`/remix:start\`. The first time, run \`/mcp\`, pick **remix**, choose **Authenticate** and sign in.
 3. Try \`/remix:audit\`, \`/remix:write-contract\`, \`/remix:deploy\` or just ask.
 
-## Plugins
+## What you get
 
-- **remix**: Remix tools, sub-agents (audit, gas, deploy, debug, dApp) and \`/remix:*\` commands. Recommended.
-- **remix-live** (experimental): also lets you chat from the Remix AI panel; needs a bridge token from Remix and Claude Code channels.
+Remix tools, specialist sub-agents (audit, gas, deploy, debug, dApp) and \`/remix:*\` commands. Works in Claude Code and Claude Desktop.
 
 Generated from [remix-project](${REPOSITORY}) \`apps/remix-claude-bridge\`. Do not edit by hand.
 `
@@ -206,7 +205,7 @@ async function main() {
 
   // Same marketplace twice: in this folder (local path installs) and at the repo root,
   // so `claude plugin marketplace add remix-project-org/remix-project` works.
-  const marketplace = (prefix) => JSON.stringify({
+  const marketplace = (prefix, names = ['remix', 'remix-live']) => JSON.stringify({
     name: 'remix',
     owner: AUTHOR,
     description: 'Remix IDE plugins for Claude Code: use your own Claude plan to build, audit and deploy smart contracts in Remix.',
@@ -214,18 +213,19 @@ async function main() {
     plugins: [
       { name: 'remix', source: `${prefix}/plugins/remix`, category: 'development', tags: ['solidity', 'ethereum'] },
       { name: 'remix-live', source: `${prefix}/plugins/remix-live`, category: 'development', tags: ['solidity', 'ethereum', 'channels'] }
-    ]
+    ].filter(p => names.includes(p.name))
   }, null, 2) + '\n'
   write(path.join(APP, '.claude-plugin', 'marketplace.json'), marketplace('.'))
   write(path.join(APP, '..', '..', '.claude-plugin', 'marketplace.json'), marketplace(`./${path.relative(path.join(APP, '..', '..'), APP)}`))
 
-  // --out <dir>: a small standalone marketplace repo (what the Remix card tells users to add).
+  // --out <dir>: the public marketplace repo (what the Remix card tells users to add). Only the
+  // remix plugin; remix-live (experimental) stays in this repo's marketplace.
   const outIdx = process.argv.indexOf('--out')
   if (outIdx > -1) {
     const out = path.resolve(process.argv[outIdx + 1])
     fs.rmSync(path.join(out, 'plugins'), { recursive: true, force: true })
-    fs.cpSync(PLUGINS, path.join(out, 'plugins'), { recursive: true })
-    write(path.join(out, '.claude-plugin', 'marketplace.json'), marketplace('.'))
+    fs.cpSync(remix, path.join(out, 'plugins', 'remix'), { recursive: true })
+    write(path.join(out, '.claude-plugin', 'marketplace.json'), marketplace('.', ['remix']))
     write(path.join(out, 'README.md'), STANDALONE_README)
     console.log(`Standalone marketplace written to ${out}`)
   }
