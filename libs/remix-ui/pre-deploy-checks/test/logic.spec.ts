@@ -612,7 +612,7 @@ describe('AI security check', () => {
   })
 
   it('keeps the remarks of a "No" answer as info', () => {
-    const findings = aiFindings({ Answer: 'No', Reason: ['_safeMint calls onERC721Received before the mint counter is updated'] }, FILE)
+    const findings = aiFindings({ Answer: 'No', Reason: ['_safeMint calls onERC721Received before the mint counter is updated']}, FILE)
     assert.strictEqual(findings.length, 1)
     assert.strictEqual(findings[0].severity, 'info')
     assert.strictEqual(findings[0].message, '_safeMint calls onERC721Received before the mint counter is updated')
