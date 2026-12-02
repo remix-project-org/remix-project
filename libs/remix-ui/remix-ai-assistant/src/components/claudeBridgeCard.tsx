@@ -51,6 +51,19 @@ const PLUGIN_INSTALL_CMD = 'claude plugin install remix@remix'
 // Tokens are long; show a short form. Copy still uses the full command.
 const shortenTokens = (text: string) => text.replace(/rbt_[A-Za-z0-9._-]{16,}/g, (t) => `${t.slice(0, 10)}…${t.slice(-6)}`)
 
+function Step({ n, title, hint, children }: { n: number; title: React.ReactNode; hint?: React.ReactNode; children?: React.ReactNode }) {
+  return (
+    <li className="rai-cb-step">
+      <span className="rai-cb-num">{n}</span>
+      <div className="flex-grow-1 min-w-0">
+        <div className="small">{title}</div>
+        {hint && <div className="small text-muted">{hint}</div>}
+        {children && <div className="mt-1">{children}</div>}
+      </div>
+    </li>
+  )
+}
+
 function CopyLine({ label, text, dataId }: { label: string; text: string; dataId: string }) {
   const [copied, setCopied] = useState(false)
   return (
@@ -175,23 +188,29 @@ export function ClaudeBridgeCard({ status, onEnable, onDisable, onRouteChat, onA
             </div>
           )}
           {setupOpen && tab === 'desktop' && (
-            <div className="mt-2" data-id="claude-bridge-setup-desktop">
-              <div className="small mb-2">1. In Claude, open <b>Customize → Plugins → Add</b> and add this marketplace:</div>
-              <CopyLine label="" dataId="claude-bridge-marketplace-repo" text={PLUGIN_MARKETPLACE_REPO} />
-              <div className="small mb-2">2. Add the <b>Remix</b> plugin.</div>
-              <div className="small mb-2">3. Open <b>Customize → Connectors → Remix</b>, click <b>Connect</b> and sign in with your Remix account.</div>
-              <div className="small mb-2">4. In a new chat, type <b>/remix:start</b>.</div>
-              <div className="small text-muted mb-2">Keep this tab open: Claude works in it.</div>
-            </div>
+            <ol className="rai-cb-steps" data-id="claude-bridge-setup-desktop">
+              <Step n={1} title={<>In Claude, open <b>Customize → Plugins → Add</b> and add this marketplace</>}>
+                <CopyLine label="" dataId="claude-bridge-marketplace-repo" text={PLUGIN_MARKETPLACE_REPO} />
+              </Step>
+              <Step n={2} title={<>Add the <b>Remix</b> plugin</>} />
+              <Step n={3} title={<>Open <b>Customize → Connectors → Remix</b> and click <b>Connect</b></>} hint="Sign in with your Remix account." />
+              <Step n={4} title={<>In a new chat, type <code>/remix:start</code></>} />
+            </ol>
           )}
           {setupOpen && tab === 'code' && (
-            <div className="mt-2" data-id="claude-bridge-setup">
-              <CopyLine label="1. Add the Remix marketplace to Claude Code (once)" dataId="claude-bridge-cmd-marketplace" text={PLUGIN_MARKETPLACE_CMD} />
-              <CopyLine label="2. Install the Remix plugin" dataId="claude-bridge-cmd-install" text={PLUGIN_INSTALL_CMD} />
-              <CopyLine label="3. Start Claude Code and type /remix:start" dataId="claude-bridge-cmd-run" text="claude" />
-              <div className="small text-muted mb-2">The first time, Claude Code asks you to sign in: run <b>/mcp</b>, pick <b>remix</b>, choose <b>Authenticate</b> and sign in with your Remix account. Keep this tab open: Claude works in it.</div>
-            </div>
+            <ol className="rai-cb-steps" data-id="claude-bridge-setup">
+              <Step n={1} title="Add the Remix marketplace (once)">
+                <CopyLine label="" dataId="claude-bridge-cmd-marketplace" text={PLUGIN_MARKETPLACE_CMD} />
+              </Step>
+              <Step n={2} title="Install the Remix plugin">
+                <CopyLine label="" dataId="claude-bridge-cmd-install" text={PLUGIN_INSTALL_CMD} />
+              </Step>
+              <Step n={3} title={<>Start Claude Code and type <code>/remix:start</code></>} hint={<>First time: run <code>/mcp</code>, pick <b>remix</b>, choose <b>Authenticate</b>.</>}>
+                <CopyLine label="" dataId="claude-bridge-cmd-run" text="claude" />
+              </Step>
+            </ol>
           )}
+          {setupOpen && <div className="small text-muted mt-1"><i className="fas fa-info-circle me-1"></i>Keep this Remix tab open: Claude works in it.</div>}
           {grants.length > 0 && (
             <div className="mt-2" data-id="claude-bridge-grants">
               <div className="small text-muted mb-1">Connected apps</div>

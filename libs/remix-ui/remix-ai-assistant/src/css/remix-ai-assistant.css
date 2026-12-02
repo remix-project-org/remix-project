@@ -3347,3 +3347,39 @@ button.ai-change-line:hover {
   border-color: var(--bs-primary);
   color: #fff;
 }
+
+.rai-claude-bridge .rai-cb-steps {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.rai-claude-bridge .rai-cb-step {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.rai-claude-bridge .rai-cb-num {
+  flex: 0 0 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--bs-primary);
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+}
+.rai-claude-bridge .rai-cb-step code {
+  font-size: 0.8em;
+}
+
+/* The card can be the only content of the model menu; let it scroll inside the menu's max height */
+.remix-ai-model-selector .rai-claude-bridge {
+  overflow-y: auto;
+  min-height: 0;
+}

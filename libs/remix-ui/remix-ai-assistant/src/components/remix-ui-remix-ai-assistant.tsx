@@ -3671,6 +3671,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
           aiRoute={aiRouteStatus.route}
           aiRouteReady={aiRouteStatus.ready || !!claudeBridge?.chatActive}
           claudeBridgeCard={claudeBridgeCard}
+          hideModelList={!!claudeBridge?.enabled}
           overrideModelName={claudeBridge?.chatActive ? 'Claude Code' : undefined}
           modelDegradedDetail={selectedModelDegradedDetail}
           isAuthenticated={isAuthenticated}

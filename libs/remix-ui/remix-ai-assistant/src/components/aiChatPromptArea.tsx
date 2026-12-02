@@ -84,6 +84,8 @@ interface AiChatPromptAreaProps {
     onDismissTip?: () => void
     /** "Bring your own Claude" card, shown at the top of the model menu. */
     claudeBridgeCard?: React.ReactNode
+    /** Hide the model list while the user's own Claude drives the IDE */
+    hideModelList?: boolean
     overrideModelName?: string
 }
 
@@ -132,7 +134,7 @@ export default function AiChatPromptArea(props: AiChatPromptAreaProps) {
         >
           <div className="rai-mm-top flex-shrink-0">
             <span className="rai-mm-title">Select a model</span>
-            {props.onAddApiKeyClick && (
+            {props.onAddApiKeyClick && !props.hideModelList && (
               <button
                 type="button"
                 className="rai-api-key-btn"
@@ -151,41 +153,43 @@ export default function AiChatPromptArea(props: AiChatPromptAreaProps) {
             )}
           </div>
           {props.claudeBridgeCard}
-          <ModelSelectorMenu
-            availableModels={props.availableModels}
-            currentChoice={props.selectedModel ? modelKey(props.selectedModel) : props.selectedModelId as string}
-            setChoice={props.handleModelSelection}
-            setShowOptions={props.setShowModelSelector}
-            onLockedItemClick={handleLockedItemClick}
-            upgradePillState={props.upgradePillState}
-            buyCreditsPillState={props.buyCreditsPillState}
-            byokKeyPresence={props.byokKeyPresence}
-            onAddApiKeyClick={props.onAddApiKeyClick ? () => props.onAddApiKeyClick?.() : undefined}
-            getRequiredPlanName={props.getRequiredPlanName}
-            cheapOnly={props.cheapModelsOnly}
-            ollamaSection={ollamaSection || undefined}
-          >
-            <CustomTooltip
-              placement="top"
-              tooltipText={
-                !props.hasCheapModels
-                  ? 'No low-cost model is available on your plan'
-                  : 'The cheapest tier across all providers, to make your credits last longer.'
-              }
+          {!props.hideModelList && (
+            <ModelSelectorMenu
+              availableModels={props.availableModels}
+              currentChoice={props.selectedModel ? modelKey(props.selectedModel) : props.selectedModelId as string}
+              setChoice={props.handleModelSelection}
+              setShowOptions={props.setShowModelSelector}
+              onLockedItemClick={handleLockedItemClick}
+              upgradePillState={props.upgradePillState}
+              buyCreditsPillState={props.buyCreditsPillState}
+              byokKeyPresence={props.byokKeyPresence}
+              onAddApiKeyClick={props.onAddApiKeyClick ? () => props.onAddApiKeyClick?.() : undefined}
+              getRequiredPlanName={props.getRequiredPlanName}
+              cheapOnly={props.cheapModelsOnly}
+              ollamaSection={ollamaSection || undefined}
             >
-              <div className="rai-cheap-switch flex-shrink-0">
-                <ToggleSwitch
-                  id="ai-cheap-models-toggle"
-                  size="sm"
-                  tone="ai"
-                  label="Low-cost models only"
-                  isOn={!!props.cheapModelsOnly}
-                  disabled={!props.hasCheapModels}
-                  onClick={() => props.onToggleCheapModels?.()}
-                />
-              </div>
-            </CustomTooltip>
-          </ModelSelectorMenu>
+              <CustomTooltip
+                placement="top"
+                tooltipText={
+                  !props.hasCheapModels
+                    ? 'No low-cost model is available on your plan'
+                    : 'The cheapest tier across all providers, to make your credits last longer.'
+                }
+              >
+                <div className="rai-cheap-switch flex-shrink-0">
+                  <ToggleSwitch
+                    id="ai-cheap-models-toggle"
+                    size="sm"
+                    tone="ai"
+                    label="Low-cost models only"
+                    isOn={!!props.cheapModelsOnly}
+                    disabled={!props.hasCheapModels}
+                    onClick={() => props.onToggleCheapModels?.()}
+                  />
+                </div>
+              </CustomTooltip>
+            </ModelSelectorMenu>
+          )}
           {false && props.mcpEnabled && (
             <div className="border-top mt-2 pt-2">
               <div className="text-uppercase ms-2 mb-2 small">MCP Enhancement</div>
