@@ -358,6 +358,8 @@ module.exports = {
     browser
       .url('http://127.0.0.1:8080/#version=https://binaries.soliditylang.org/wasm/soljson-v0.8.30+commit.73712a01.js&optimize=false')
       .refreshPage()
+      .waitForElementVisible('*[data-id="workspacesModalDialog-modal-footer-ok-react"]', 60000)
+      .modalFooterOKClick('workspacesModalDialog')
       .clickLaunchIcon('solidity')
       .click('*[data-id="scConfigExpander"]')
       .waitForElementVisible({
