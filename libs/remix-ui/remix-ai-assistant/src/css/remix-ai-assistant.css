@@ -3678,3 +3678,16 @@ button.ai-change-line:hover {
 .rcw-tips { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; margin-top: 16px; font-size: 12px; color: var(--bs-secondary-color, #a2a7c0); }
 .rcw-tips > div { display: flex; gap: 8px; }
 .rcw-tips i { color: #D97757; margin-top: 2px; width: 14px; text-align: center; }
+
+/* Claude activity: waiting for the first step, and a flash when the user jumps here */
+.rai-ca--waiting .rai-ca-dot { background: #D97757; animation: rai-ca-pulse 1.4s ease-in-out infinite; }
+.rai-ca--waiting .rai-ca-headbtn { cursor: default; }
+.rai-ca-note--hint { color: var(--bs-secondary-color, #8a93b2); }
+.rai-ca-note--hint code { font-size: 0.85em; }
+.rai-ca--waiting .rai-ca-sub { white-space: normal; }
+.rai-ca-link { font-size: inherit; vertical-align: baseline; }
+.rai-ca--flash { animation: rai-ca-flash 1.6s ease-out; }
+@keyframes rai-ca-flash {
+  0%, 40% { box-shadow: 0 0 0 3px rgba(217, 119, 87, 0.65); }
+  100% { box-shadow: 0 0 0 0 rgba(217, 119, 87, 0); }
+}

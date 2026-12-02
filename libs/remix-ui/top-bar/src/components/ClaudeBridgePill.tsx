@@ -39,11 +39,6 @@ export function ClaudeBridgePill({ plugin }: { plugin: any }) {
     }
   }, [plugin])
 
-  const open = useCallback(() => {
-    plugin.call('remixAI', 'openClaudeWizard').catch(() => {})
-    plugin.call('matomo', 'trackEvent', 'topbar', 'claudeBridge', 'pillClicked', undefined).catch(() => {})
-  }, [plugin])
-
   const ready = !!status?.enabled && status.state === 'connected'
   const active = ready && (!!status?.agents?.length || !!status?.grants?.some(g => Date.now() - g.lastUsedAt < RECENT_MS))
   const linked = ready && !!status?.grants?.length
@@ -53,11 +48,17 @@ export function ClaudeBridgePill({ plugin }: { plugin: any }) {
   else if (active) mode = 'active'
   else if (linked) mode = 'linked'
 
+  // Once a Claude app is linked the pill leads to what Claude is doing; the setup guide stays one click away from there
+  const open = useCallback(() => {
+    plugin.call('remixAI', mode === 'promo' ? 'openClaudeWizard' : 'showClaudeActivity').catch(() => {})
+    plugin.call('matomo', 'trackEvent', 'topbar', 'claudeBridge', 'pillClicked', mode).catch(() => {})
+  }, [plugin, mode])
+
   const label = { promo: 'Use your own Claude', linked: 'Claude linked', active: 'Claude active', working: 'Claude is working…', paused: 'Claude paused' }[mode]
   const tip = {
     promo: 'Drive Remix with your Claude plan: step-by-step setup',
-    linked: 'A Claude app is linked to your account but hasn\'t used Remix in the last few minutes',
-    active: 'Claude used Remix in the last few minutes. Activity shows in the AI panel.',
+    linked: 'A Claude app is linked but hasn\'t used Remix in the last few minutes. Click to see Claude\'s activity.',
+    active: 'Claude used Remix in the last few minutes. Click to see what it did.',
     working: 'Claude is working in your IDE. Follow along in the AI panel.',
     paused: 'Claude is paused. Resume it in the AI panel.'
   }[mode]

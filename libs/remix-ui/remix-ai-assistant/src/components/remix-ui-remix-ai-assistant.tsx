@@ -323,6 +323,15 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   const claudeBridgeActiveRef = useRef(false)
   const [claudeActivity, setClaudeActivity] = useState<ClaudeActivityUi | null>(null)
   const [claudeWizardOpen, setClaudeWizardOpen] = useState(false)
+  const [claudeWatching, setClaudeWatching] = useState(false)
+  const [claudeHighlight, setClaudeHighlight] = useState(0)
+  /** Show Claude's live activity: close the wizard and bring the (possibly still empty) timeline into view. */
+  const watchClaude = useCallback(() => {
+    setClaudeWizardOpen(false)
+    setShowModelSelector(false)
+    setClaudeWatching(true)
+    setClaudeHighlight(Date.now())
+  }, [])
   const [claudePromoDismissed, setClaudePromoDismissed] = useState(() => {
     try { return window.localStorage.getItem('remix.claudePromo.dismissed') === '1' } catch { return false }
   })
@@ -3268,16 +3277,19 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
     props.plugin.on('remixAI', 'claudeBridgeStatusChanged', (status: ClaudeBridgeUiStatus) => setClaudeBridge(status))
     props.plugin.on('remixAI', 'claudeBridgeActivity' as any, (activity: ClaudeActivityUi) => setClaudeActivity(activity))
     props.plugin.on('remixAI', 'claudeBridgeWizardRequested' as any, () => setClaudeWizardOpen(true))
+    props.plugin.on('remixAI', 'claudeBridgeActivityRequested' as any, () => watchClaude())
     props.plugin.call('remixAI', 'getClaudeBridgeStatus' as any).then((status: ClaudeBridgeUiStatus) => {
       setClaudeBridge(status)
       // The wizard can be requested (top bar, Home) before this panel has mounted
       if (status?.wizardRequestedAt && Date.now() - status.wizardRequestedAt < 10_000) setClaudeWizardOpen(true)
+      if (status?.activityRequestedAt && Date.now() - status.activityRequestedAt < 10_000) watchClaude()
     }).catch(() => {})
     props.plugin.call('remixAI', 'getClaudeBridgeActivity' as any).then(setClaudeActivity).catch(() => {})
     return () => {
       props.plugin.off('remixAI', 'claudeBridgeStatusChanged')
       props.plugin.off('remixAI', 'claudeBridgeActivity' as any)
       props.plugin.off('remixAI', 'claudeBridgeWizardRequested' as any)
+      props.plugin.off('remixAI', 'claudeBridgeActivityRequested' as any)
     }
   }, [props.plugin])
 
@@ -3627,6 +3639,10 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
             activity={claudeActivity}
             onPause={(paused) => { props.plugin.call('remixAI', 'setClaudeBridgePaused' as any, paused).catch(() => {}) }}
             onClear={() => { props.plugin.call('remixAI', 'clearClaudeBridgeActivity' as any).catch(() => {}) }}
+            watching={claudeWatching && !!claudeBridge?.enabled}
+            highlightKey={claudeHighlight}
+            onStopWatching={() => setClaudeWatching(false)}
+            onOpenGuide={openClaudeWizard}
           />
           {claudeBridge && !claudeBridge.enabled && !claudePromoDismissed && (
             <div className="rai-panel-strip">
@@ -4009,6 +4025,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
             status={claudeBridge}
             activity={claudeActivity}
             onClose={() => setClaudeWizardOpen(false)}
+            onWatch={watchClaude}
             onEnable={enableClaudeBridge}
             onApprovals={setClaudeApprovals}
             onSignIn={handleSignIn}

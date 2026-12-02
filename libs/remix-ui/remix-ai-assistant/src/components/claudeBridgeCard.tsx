@@ -22,6 +22,7 @@ export interface ClaudeBridgeUiStatus {
   working?: boolean
   paused?: boolean
   wizardRequestedAt?: number | null
+  activityRequestedAt?: number | null
   seen?: { client: string; grantId: string | null; at: number }[]
 }
 
@@ -57,6 +58,33 @@ export const RECENT_MS = 10 * 60_000
 export const PLUGIN_MARKETPLACE_REPO = 'remix-project-org/remix-claude-plugins'
 export const PLUGIN_MARKETPLACE_CMD = `claude plugin marketplace add ${PLUGIN_MARKETPLACE_REPO}`
 export const PLUGIN_INSTALL_CMD = 'claude plugin install remix@remix'
+
+type Grant = NonNullable<ClaudeBridgeUiStatus['grants']>[number]
+
+const isLocalHost = (host: string) => /^(localhost|127\.|\[::1\])/.test(host || '')
+
+/** Human name for a linked app. Claude Desktop and claude.ai share one connector on Anthropic's side, so they can't be told apart. */
+export function grantAppLabel(g: Pick<Grant, 'clientName' | 'redirectHost'>): string {
+  const name = (g.clientName || '').trim()
+  if (/claude[\s-]?code/i.test(name)) return isLocalHost(g.redirectHost) ? 'Claude Code (terminal / VS Code)' : 'Claude Code (Claude app)'
+  if (/^claude(\.ai)?$/i.test(name)) return 'Claude Desktop / Web'
+  return name || 'Unknown app'
+}
+
+/** One row per app: the most recently used sign-in, plus the older ones it replaces. */
+export function groupGrants(grants: Grant[]): { key: string; label: string; latest: Grant; ids: string[] }[] {
+  const groups = new Map<string, Grant[]>()
+  for (const g of grants) {
+    const label = grantAppLabel(g)
+    groups.set(label, [...(groups.get(label) || []), g])
+  }
+  return [...groups.entries()]
+    .map(([label, gs]) => {
+      const sorted = [...gs].sort((a, b) => b.lastUsedAt - a.lastUsedAt)
+      return { key: label, label, latest: sorted[0], ids: sorted.map(g => g.id) }
+    })
+    .sort((a, b) => b.latest.lastUsedAt - a.latest.lastUsedAt)
+}
 
 // Tokens are long; show a short form. Copy still uses the full command.
 const shortenTokens = (text: string) => text.replace(/rbt_[A-Za-z0-9._-]{16,}/g, (t) => `${t.slice(0, 10)}…${t.slice(-6)}`)
@@ -230,28 +258,37 @@ export function ClaudeBridgeCard({ status, onEnable, onDisable, onRouteChat, onA
           {grants.length > 0 && (
             <div className="mt-2" data-id="claude-bridge-grants">
               <div className="small text-muted mb-1">Connected apps</div>
-              {grants.map(g => {
-                const revoking = status?.revokingGrants?.includes(g.id)
+              {groupGrants(grants).map(group => {
+                const g = group.latest
+                const recent = Date.now() - g.lastUsedAt < RECENT_MS
+                const older = group.ids.length - 1
+                const revoking = group.ids.some(id => status?.revokingGrants?.includes(id))
                 return (
-                  <div key={g.id} className="d-flex align-items-center justify-content-between small py-1" data-id="claude-bridge-grant" data-grant={g.id}>
-                    <span className="min-w-0 text-truncate" title={`Connected ${new Date(g.createdAt).toLocaleString()}`}>
-                      {Date.now() - g.lastUsedAt < RECENT_MS ? <span className="text-success">● </span> : null}
-                      {g.clientName} <span className="text-muted">· {g.redirectHost} · {Date.now() - g.lastUsedAt < RECENT_MS ? `active ${ago(g.lastUsedAt)}` : `linked, last active ${ago(g.lastUsedAt)}`}</span>
+                  <div key={group.key} className="d-flex align-items-center justify-content-between small py-1" data-id="claude-bridge-grant" data-grant={g.id} data-app={group.label}>
+                    <span className="min-w-0" title={`${g.clientName} via ${g.redirectHost}, first connected ${new Date(g.createdAt).toLocaleString()}`}>
+                      <span className="d-block text-truncate">
+                        {recent ? <span className="text-success">● </span> : null}
+                        {group.label}
+                      </span>
+                      <span className="d-block text-muted text-truncate">
+                        {recent ? `active ${ago(g.lastUsedAt)}` : `linked, last active ${ago(g.lastUsedAt)}`}
+                        {older > 0 && <span data-id="claude-bridge-grant-older"> · +{older} older sign-in{older === 1 ? '' : 's'}</span>}
+                      </span>
                     </span>
                     {revoking ? (
                       <span className="text-muted flex-shrink-0 ms-2" data-id="claude-bridge-grant-revoking"><i className="fas fa-spinner fa-spin me-1"></i>Disconnecting…</span>
-                    ) : confirmRevoke === g.id ? (
+                    ) : confirmRevoke === group.key ? (
                       <span className="flex-shrink-0 ms-2">
-                        <button type="button" className="btn btn-link btn-sm p-0 small text-danger fw-bold" data-id="claude-bridge-grant-revoke-confirm" onClick={() => { setConfirmRevoke(null); onRevokeGrant(g.id) }}>Disconnect</button>
+                        <button type="button" className="btn btn-link btn-sm p-0 small text-danger fw-bold" data-id="claude-bridge-grant-revoke-confirm" onClick={() => { setConfirmRevoke(null); group.ids.forEach(onRevokeGrant) }}>Disconnect</button>
                         <button type="button" className="btn btn-link btn-sm p-0 small text-muted ms-2" data-id="claude-bridge-grant-revoke-cancel" onClick={() => setConfirmRevoke(null)}>Cancel</button>
                       </span>
                     ) : (
-                      <button type="button" className="btn btn-link btn-sm p-0 small text-danger flex-shrink-0 ms-2" data-id="claude-bridge-grant-revoke" title="Remove this app's access to Remix. It will need to sign in again." onClick={() => setConfirmRevoke(g.id)}>Disconnect</button>
+                      <button type="button" className="btn btn-link btn-sm p-0 small text-danger flex-shrink-0 ms-2" data-id="claude-bridge-grant-revoke" title="Remove this app's access to Remix. It will need to sign in again." onClick={() => setConfirmRevoke(group.key)}>Disconnect</button>
                     )}
                   </div>
                 )
               })}
-              {confirmRevoke && grants.some(g => g.id === confirmRevoke) && (
+              {confirmRevoke && groupGrants(grants).some(g => g.key === confirmRevoke) && (
                 <div className="small text-muted" data-id="claude-bridge-grant-revoke-hint">Claude loses access to Remix until you connect it again.</div>
               )}
               {status?.grantError && <div className="small text-danger" data-id="claude-bridge-grant-error">{status.grantError}</div>}

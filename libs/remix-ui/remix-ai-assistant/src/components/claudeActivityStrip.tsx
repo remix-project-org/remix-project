@@ -24,6 +24,12 @@ interface Props {
   activity: ClaudeActivityUi | null
   onPause: (paused: boolean) => void
   onClear: () => void
+  /** The user asked to watch Claude (top bar, end of the wizard): show a waiting state even before the first step. */
+  watching?: boolean
+  /** Changes each time the user asks to see the activity; the strip scrolls into view and flashes. */
+  highlightKey?: number
+  onStopWatching?: () => void
+  onOpenGuide?: () => void
 }
 
 const duration = (ms: number) => {
@@ -41,10 +47,12 @@ const StatusIcon = ({ status }: { status: ClaudeActivityUiItem['status'] }) => {
 }
 
 /** "Claude is working" strip above the prompt: a live timeline of what the user's Claude does in the IDE. */
-export function ClaudeActivityStrip({ activity, onPause, onClear }: Props) {
+export function ClaudeActivityStrip({ activity, onPause, onClear, watching, highlightKey, onStopWatching, onOpenGuide }: Props) {
   const [expanded, setExpanded] = useState(true)
   const [, setTick] = useState(0)
+  const [flash, setFlash] = useState(false)
   const listRef = useRef<HTMLOListElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
 
   const items = (activity?.items || []).filter(i => !activity?.sessionStartedAt || i.startedAt >= activity.sessionStartedAt)
   const running = items.some(i => i.status === 'running')
@@ -62,7 +70,43 @@ export function ClaudeActivityStrip({ activity, onPause, onClear }: Props) {
     if (expanded && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight
   }, [items.length, items[items.length - 1]?.status, expanded])
 
-  if (!items.length && !paused) return null
+  useEffect(() => {
+    if (!highlightKey) return
+    setExpanded(true)
+    setFlash(true)
+    // Wait a frame: the strip may only render now that `watching` is set
+    requestAnimationFrame(() => rootRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
+    const t = setTimeout(() => setFlash(false), 1600)
+    return () => clearTimeout(t)
+  }, [highlightKey])
+
+  if (!items.length && !paused) {
+    if (!watching) return null
+    return (
+      <div className="rai-panel-strip" ref={rootRef}>
+        <div className={`rai-ca rai-ca--waiting${flash ? ' rai-ca--flash' : ''}`} data-id="claude-activity" data-state="waiting">
+          <div className="rai-ca-head">
+            <div className="rai-ca-headbtn">
+              <span className="rai-ca-dot" aria-hidden="true"></span>
+              <span className="rai-ca-titles">
+                <span className="rai-ca-title" data-id="claude-activity-title">Waiting for Claude…</span>
+                <span className="rai-ca-sub">Ask Claude to do something in Remix. Each step shows up here live.</span>
+              </span>
+            </div>
+            {onStopWatching && (
+              <button type="button" className="btn btn-sm rai-ca-clear" title="Hide" data-id="claude-activity-hide" onClick={onStopWatching}>
+                <i className="fas fa-xmark"></i>
+              </button>
+            )}
+          </div>
+          <div className="rai-ca-note rai-ca-note--hint" data-id="claude-activity-waiting">
+            Try: <code>/remix:start</code> or <i>"Create an ERC-20 token in Remix and compile it"</i>
+            {onOpenGuide && <> · <button type="button" className="btn btn-link btn-sm p-0 rai-ca-link" data-id="claude-activity-guide" onClick={onOpenGuide}>Setup guide</button></>}
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   const current = [...items].reverse().find(i => i.status === 'running') || items[items.length - 1]
   const client = current?.client || 'Claude'
@@ -78,8 +122,8 @@ export function ClaudeActivityStrip({ activity, onPause, onClear }: Props) {
   else title = `${client} finished`
 
   return (
-    <div className="rai-panel-strip">
-      <div className={`rai-ca${working && !paused ? ' rai-ca--working' : ''}${paused ? ' rai-ca--paused' : ''}`} data-id="claude-activity" data-state={paused ? 'paused' : working ? 'working' : 'idle'}>
+    <div className="rai-panel-strip" ref={rootRef}>
+      <div className={`rai-ca${working && !paused ? ' rai-ca--working' : ''}${paused ? ' rai-ca--paused' : ''}${flash ? ' rai-ca--flash' : ''}`} data-id="claude-activity" data-state={paused ? 'paused' : working ? 'working' : 'idle'}>
         <div className="rai-ca-head">
           <button type="button" className="rai-ca-headbtn" onClick={() => setExpanded(!expanded)} aria-expanded={expanded} data-id="claude-activity-toggle">
             <span className="rai-ca-dot" aria-hidden="true"></span>

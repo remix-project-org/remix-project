@@ -63,6 +63,7 @@ export interface ClaudeBridgeStatus {
   paused: boolean
   /** Set when an entry point (top bar, home tab) asked to open the connect wizard. */
   wizardRequestedAt: number | null
+  activityRequestedAt: number | null
   /** Claude apps that reached Remix through the gateway since this tab connected (latest first). */
   seen: ClaudeBridgeSeen[]
 }
@@ -259,6 +260,7 @@ export class ClaudeBridgeManager {
   private lastCallAt = 0
   private workingTimer: any = null
   private wizardRequestedAt: number | null = null
+  private activityRequestedAt: number | null = null
 
   constructor(private deps: ClaudeBridgeManagerDeps) {
     this.enabled = lsGet(LS_ENABLED, false)
@@ -333,6 +335,14 @@ export class ClaudeBridgeManager {
     return this.getStatus()
   }
 
+  /** Asks the AI panel to bring the activity timeline into view (top bar pill, end of the wizard). */
+  requestActivity(): ClaudeBridgeStatus {
+    this.activityRequestedAt = Date.now()
+    this.deps.plugin.emit('claudeBridgeActivityRequested')
+    this.changed()
+    return this.getStatus()
+  }
+
   rotateToken() {
     this.send({ type: 'rotate_token' })
   }
@@ -382,6 +392,7 @@ export class ClaudeBridgeManager {
       working: this.isWorking(),
       paused: this.paused,
       wizardRequestedAt: this.wizardRequestedAt,
+      activityRequestedAt: this.activityRequestedAt,
       seen: this.seen
     }
   }

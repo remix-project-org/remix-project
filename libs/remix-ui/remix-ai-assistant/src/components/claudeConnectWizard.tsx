@@ -61,6 +61,8 @@ interface Props {
   status: ClaudeBridgeUiStatus | null
   activity: ClaudeActivityUi | null
   onClose: () => void
+  /** Finish: close and show Claude's activity in the AI panel. */
+  onWatch: () => void
   onEnable: () => void
   onApprovals: (mode: 'auto' | 'always') => void
   onSignIn: () => void
@@ -97,7 +99,7 @@ function Num({ n, title, children }: { n: number; title: React.ReactNode; childr
 }
 
 /** Full-screen, step-by-step setup for "Use your own Claude". Every step confirms itself from live bridge status. */
-export function ClaudeConnectWizard({ open, status, activity, onClose, onEnable, onApprovals, onSignIn, onUpgrade }: Props) {
+export function ClaudeConnectWizard({ open, status, activity, onClose, onWatch, onEnable, onApprovals, onSignIn, onUpgrade }: Props) {
   const [step, setStep] = useState<StepId>('welcome')
   const [app, setApp] = useState<ClaudeApp | null>(() => {
     try { return (window.localStorage.getItem(LS_APP) as ClaudeApp) || null } catch { return null }
@@ -303,7 +305,7 @@ export function ClaudeConnectWizard({ open, status, activity, onClose, onEnable,
         </div>
       </>
     )
-    footer = <button type="button" className="btn rcw-primary" data-id="claude-wizard-done" onClick={onClose}>{latestAction ? 'Watch Claude work' : 'Done'}</button>
+    footer = <button type="button" className="btn rcw-primary" data-id="claude-wizard-done" onClick={onWatch}>Watch Claude work<i className="fas fa-arrow-right ms-2"></i></button>
   }
 
   const back: Partial<Record<StepId, StepId>> = { account: 'welcome', app: 'account', connect: 'app', permissions: 'connect', try: 'permissions' }
