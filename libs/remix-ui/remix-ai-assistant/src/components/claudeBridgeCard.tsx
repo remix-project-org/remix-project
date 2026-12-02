@@ -92,7 +92,6 @@ function CopyLine({ label, text, dataId }: { label: string; text: string; dataId
 
 export function ClaudeBridgeCard({ status, onEnable, onDisable, onRouteChat, onApprovals, onRevokeGrant, onUpgrade }: Props) {
   const [showSetup, setShowSetup] = useState(false)
-  const [showConnector, setShowConnector] = useState(false)
   const [tab, setTab] = useState<SetupTab>('desktop')
   const enabled = !!status?.enabled
   const state = status?.state || 'off'
@@ -183,15 +182,6 @@ export function ClaudeBridgeCard({ status, onEnable, onDisable, onRouteChat, onA
               <div className="small mb-2">3. Open <b>Customize → Connectors → Remix</b>, click <b>Connect</b> and sign in with your Remix account.</div>
               <div className="small mb-2">4. In a new chat, type <b>/remix:start</b>.</div>
               <div className="small text-muted mb-2">Keep this tab open: Claude works in it.</div>
-              <button type="button" className="btn btn-link btn-sm p-0 small" data-id="claude-bridge-connector-toggle" onClick={() => setShowConnector(!showConnector)}>
-                {showConnector ? 'Hide' : 'Claude mobile app or no plugins? Add a connector instead'}
-              </button>
-              {showConnector && (
-                <div className="mt-2">
-                  <div className="small mb-2">Open <b>Settings → Connectors → Add custom connector</b>, name it Remix and paste this URL, then click <b>Connect</b>. You get the Remix tools without the plugin's commands and specialist agents.</div>
-                  <CopyLine label="" dataId="claude-bridge-connector-url" text={status.httpMcpUrl} />
-                </div>
-              )}
             </div>
           )}
           {setupOpen && tab === 'code' && (
