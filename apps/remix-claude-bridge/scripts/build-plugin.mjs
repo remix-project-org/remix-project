@@ -27,6 +27,9 @@ const PKG = JSON.parse(fs.readFileSync(path.join(APP, 'package.json'), 'utf8'))
 const argIdx = process.argv.indexOf('--api')
 const API = (argIdx > -1 ? process.argv[argIdx + 1] : process.env.REMIX_API_URL || 'https://tokens.staging.remix.live').replace(/\/$/, '')
 const HTTP_URL = `${API}/mcp/ide/mcp`
+// The Remix app that talks to this API (staging builds point at the staging IDE)
+const appIdx = process.argv.indexOf('--app')
+const APP_URL = (appIdx > -1 ? process.argv[appIdx + 1] : process.env.REMIX_APP_URL || (/staging/.test(API) ? 'https://app.staging.remix.live' : 'https://remix.ethereum.org')).replace(/\/$/, '')
 const WS_URL = `${API.replace(/^http/, 'ws')}/mcp/ide/agent`
 
 const AUTHOR = { name: 'Remix Project', url: 'https://remix-project.org' }
@@ -63,10 +66,10 @@ const CONNECT_SKILL = frontmatter({
 Remix (the Solidity IDE in the browser) is driven through a relay at Remix's API. Claude talks to the relay, the relay talks to the user's open Remix tab. The user needs a Remix account with the Claude bridge on their plan.
 
 ## Diagnose first
-1. Call \`remix_status\`. It says whether a Remix tab is connected and signed in, whether the plan includes "Your own Claude", which file is open, and the exact next step. Repeat that step to the user in plain words: usually open ${HOMEPAGE}, sign in, open the AI assistant, pick "Your own Claude" in the model menu and switch it on.
-2. If no Remix tools exist at all (not even \`remix_status\`), the MCP server is not connected. Tell the user to run \`/mcp\` and check the "remix" server:
-   - "needs authentication": select it and choose Authenticate. A browser window opens to sign in to Remix (email, Google, GitHub or MetaMask) and approve Claude.
-   - "failed": the API host is unreachable. Try again in a minute; \`/mcp\` → Reconnect.
+1. If no Remix tools exist at all (not even \`remix_status\`), the Remix connection is not signed in. The fix depends on the app the user is in; give only the matching steps:
+   - **Claude Desktop or claude.ai** (no \`/mcp\` there): Customize in the left sidebar → Connectors → Remix → Connect. A window opens to sign in to Remix (email, Google, GitHub or MetaMask) and approve Claude. Then start a new chat.
+   - **Claude Code in a terminal**: run \`/mcp\`, pick the remix server. "needs authentication": choose Authenticate and sign in in the browser. "failed": the API is unreachable; try Reconnect in a minute.
+2. Otherwise call \`remix_status\`. It says whether a Remix tab is connected and signed in, whether the plan includes "Your own Claude", which file is open, and the exact next step. Repeat that step in plain words: usually open ${APP_URL}, sign in, open the AI assistant, pick "Your own Claude" in the model menu and switch it on.
 3. Tool calls that answer "denied by the user" were rejected in Remix's approval panel. Ask before retrying.
 4. A call that times out is usually waiting for approval in the Remix tab. Ask the user to look there before you retry.
 
@@ -96,9 +99,12 @@ claude plugin install remix@remix
 
 ## Use
 
-1. Open ${HOMEPAGE}, sign in, open the AI assistant, pick **Your own Claude** in the model menu and switch it on.
-2. Start \`claude\` and type \`/remix:start\`. The first time, run \`/mcp\`, pick **remix**, choose **Authenticate** and sign in.
-3. Try \`/remix:audit\`, \`/remix:write-contract\`, \`/remix:deploy\` or just ask.
+1. Open ${APP_URL}, sign in, open the AI assistant, pick **Your own Claude** in the model menu and switch it on.
+2. Sign Claude in to Remix (once):
+   - Claude Desktop / claude.ai: Customize → Connectors → **Remix** → **Connect**.
+   - Claude Code (terminal): run \`/mcp\`, pick **remix**, choose **Authenticate**.
+3. Type \`/remix:start\`.
+4. Try \`/remix:audit\`, \`/remix:write-contract\`, \`/remix:deploy\` or just ask.
 
 ## What you get
 
@@ -135,7 +141,7 @@ ${argList}
 
 Pass the sub-agent every detail it needs (file paths, contract names, arguments). When it finishes, give the user a short summary of what changed in Remix.
 `
-      : `${p.render({})}
+      : `${p.render({ appUrl: APP_URL })}
 
 User input (file or contract to use; empty means the open file): $ARGUMENTS
 `

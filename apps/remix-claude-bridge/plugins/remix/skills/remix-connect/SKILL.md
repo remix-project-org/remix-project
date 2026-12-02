@@ -8,10 +8,10 @@ description: "Helps the user connect Claude to their Remix IDE and fixes connect
 Remix (the Solidity IDE in the browser) is driven through a relay at Remix's API. Claude talks to the relay, the relay talks to the user's open Remix tab. The user needs a Remix account with the Claude bridge on their plan.
 
 ## Diagnose first
-1. Call `remix_status`. It says whether a Remix tab is connected and signed in, whether the plan includes "Your own Claude", which file is open, and the exact next step. Repeat that step to the user in plain words: usually open https://remix.ethereum.org, sign in, open the AI assistant, pick "Your own Claude" in the model menu and switch it on.
-2. If no Remix tools exist at all (not even `remix_status`), the MCP server is not connected. Tell the user to run `/mcp` and check the "remix" server:
-   - "needs authentication": select it and choose Authenticate. A browser window opens to sign in to Remix (email, Google, GitHub or MetaMask) and approve Claude.
-   - "failed": the API host is unreachable. Try again in a minute; `/mcp` → Reconnect.
+1. If no Remix tools exist at all (not even `remix_status`), the Remix connection is not signed in. The fix depends on the app the user is in; give only the matching steps:
+   - **Claude Desktop or claude.ai** (no `/mcp` there): Customize in the left sidebar → Connectors → Remix → Connect. A window opens to sign in to Remix (email, Google, GitHub or MetaMask) and approve Claude. Then start a new chat.
+   - **Claude Code in a terminal**: run `/mcp`, pick the remix server. "needs authentication": choose Authenticate and sign in in the browser. "failed": the API is unreachable; try Reconnect in a minute.
+2. Otherwise call `remix_status`. It says whether a Remix tab is connected and signed in, whether the plan includes "Your own Claude", which file is open, and the exact next step. Repeat that step in plain words: usually open https://app.staging.remix.live, sign in, open the AI assistant, pick "Your own Claude" in the model menu and switch it on.
 3. Tool calls that answer "denied by the user" were rejected in Remix's approval panel. Ask before retrying.
 4. A call that times out is usually waiting for approval in the Remix tab. Ask the user to look there before you retry.
 
