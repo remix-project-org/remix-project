@@ -1493,14 +1493,32 @@ export class RemixAIPlugin extends Plugin {
 
   /** Opens the AI panel with the "Use your own Claude" setup wizard (top bar, home tab, AI panel). */
   async openClaudeWizard() {
-    await this.call('menuicons', 'select', 'remixaiassistant').catch(() => {})
+    await this.revealAssistantInRightPanel()
     return this.claudeBridge.requestWizard()
   }
 
   /** Opens the AI panel on Claude's live activity. */
   async showClaudeActivity() {
-    await this.call('menuicons', 'select', 'remixaiassistant').catch(() => {})
+    await this.revealAssistantInRightPanel()
     return this.claudeBridge.requestActivity()
+  }
+
+  /**
+   * Claude entry points show the chat in the right panel, next to the editor and the deploy panel, whatever the
+   * current layout: leaves AI mode, moves the chat over from the left panel and unhides the right panel.
+   */
+  private async revealAssistantInRightPanel() {
+    try {
+      await this.call('manager', 'activatePlugin', 'remixaiassistant')
+      if (await this.call('remixaiassistant' as any, 'isAIModeActive')) await this.call('remixaiassistant' as any, 'restorePanel')
+      if (await this.call('rightSidePanel' as any, 'currentFocus') !== 'remixaiassistant') {
+        await this.call('sidePanel' as any, 'pinView', await this.call('remixaiassistant' as any, 'getProfile'))
+      }
+      await this.call('rightSidePanel' as any, 'highlight')
+    } catch (e) {
+      // Older layouts: at least select the chat wherever it lives
+      await this.call('menuicons', 'select', 'remixaiassistant').catch(() => {})
+    }
   }
 
   /** Top bar entry: the setup wizard until a Claude app is linked, the live activity after that. */
