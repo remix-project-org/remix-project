@@ -76,6 +76,16 @@ module.exports = {
       .waitForElementNotPresent('*[data-id="treeViewLitreeViewItemBrowser_E2E_Tests"]')
   },
 
+  'Should highlight a .md file in file explorer when it is clicked #group1': function (browser: NightwatchBrowser) {
+    browser
+      .addFile('notes.md', { content: '# notes' })
+      .click('li[data-id="treeViewLitreeViewItemREADME.txt"]')
+      .waitForElementVisible('.remixui_selected[data-id="treeViewLitreeViewItemREADME.txt"]')
+      .click('li[data-id="treeViewLitreeViewItemnotes.md"]')
+      .waitForElementVisible('.remixui_selected[data-id="treeViewLitreeViewItemnotes.md"]')
+      .waitForElementNotPresent('.remixui_selected[data-id="treeViewLitreeViewItemREADME.txt"]')
+  },
+
   'Should publish all explorer files to github gist': '' + function (browser: NightwatchBrowser) {
     const runtimeBrowser = browser.options.desiredCapabilities.browserName
 
