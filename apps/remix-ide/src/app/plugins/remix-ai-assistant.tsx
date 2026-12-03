@@ -9,6 +9,20 @@ import { ChatHistory, ChatHistoryStorageManager, IndexedDBChatHistoryBackend, re
   titleFromPrompt, clampTitleWords, needsDerivedTitle, MAX_TITLE_WORDS, UNTITLED_CONVERSATION } from '@remix/remix-ai-core'
 import { appActionTypes, AppAction, ChecklistModalState } from '@remix-ui/app'
 
+const CLAUDE_SOURCE_LABELS: Record<string, string> = {
+  'editor': 'the editor',
+  'editor-fab': 'the editor',
+  'fab-button': 'the editor',
+  'bottom-bar': 'the bottom bar',
+  'compiler': 'the Solidity compiler',
+  'compiler-error': 'a compile error',
+  'udapp': 'Deploy & Run',
+  'run-tab': 'Deploy & Run',
+  'home-tab': 'the home tab',
+  'quick-dapp': 'QuickDapp',
+  'user': 'Remix'
+}
+
 const profile = {
   name: 'remixaiassistant',
   displayName: 'RemixAI Assistant',
@@ -601,6 +615,27 @@ export class RemixAIAssistant extends ViewPlugin {
 
   chatPipe = (message: string, isEditorCodeAnalysis: boolean = false, metadata?: ChatPromptMetadata) => {
     remixAILogger.log('[QuickDapp] chatPipe received, length:', message?.length)
+    void this.routeChat(message, isEditorCodeAnalysis, metadata)
+  }
+
+  /** In Claude mode every "Ask AI" goes to the user's own Claude; Remix AI chat is off. */
+  private async routeChat(message: string, isEditorCodeAnalysis: boolean, metadata?: ChatPromptMetadata) {
+    const claudeMode = await this.call('remixAI' as any, 'isClaudeMode').catch(() => false)
+    if (claudeMode) {
+      const source = CLAUDE_SOURCE_LABELS[metadata?.source || ''] || (metadata?.source ? metadata.source.replace(/[-_]/g, ' ') : 'Remix')
+      await this.call('remixAI' as any, 'sendToClaude', message, { source })
+      const working = !!(await this.call('remixAI' as any, 'getClaudeBridgeStatus').catch(() => null))?.working
+      const copied = await navigator.clipboard?.writeText(message).then(() => true, () => false)
+      this.call('notification' as any, 'toast', working
+        ? 'Sent to Claude. It sees this with its next step in Remix.'
+        : `Sent to Claude. In Claude, say "look at what I sent from Remix"${copied ? ' (also copied to your clipboard)' : ''}.`
+      ).catch(() => {})
+      return
+    }
+    this.chatToRemixAI(message, isEditorCodeAnalysis, metadata)
+  }
+
+  private chatToRemixAI(message: string, isEditorCodeAnalysis: boolean, metadata?: ChatPromptMetadata) {
     // Show right side panel if it's hidden (not in AI mode: the chat is already
     // shown in the center panel, and showing the panel would leave AI mode)
     if (!this.isMaximized) {

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CopyLine, PLUGIN_INSTALL_CMD, PLUGIN_MARKETPLACE_CMD, PLUGIN_MARKETPLACE_REPO, type ClaudeBridgeUiStatus } from './claudeBridgeCard'
-import type { ClaudeActivityUi } from './claudeActivityStrip'
+import type { ClaudeActivityUi } from './claudeConsole'
 
 type StepId = 'welcome' | 'account' | 'app' | 'connect' | 'permissions' | 'try'
 type ClaudeApp = 'desktop' | 'code'

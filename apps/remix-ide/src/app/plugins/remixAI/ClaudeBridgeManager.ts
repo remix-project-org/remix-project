@@ -1,6 +1,6 @@
 import { remixAILogger, shouldRequireApproval, isConsentTool, getToolMetadata, type ToolApprovalRequest, REMIX_BRIDGE_PLAYBOOK, REMIX_BRIDGE_KNOWHOW_VERSION, listRemixBridgePrompts, getRemixBridgePrompt, REMIX_BRIDGE_PROMPTS, mapRemixAgentRequest } from '@remix/remix-ai-core'
 import type { RemixMCPServer } from '@remix/remix-ai-core'
-import { describeToolCall, type ClaudeActivityItem, type ClaudeActivityState } from './claudeActivity'
+import { describeToolCall, activityTarget, followsFile, TX_TOOLS, type ClaudeActivityItem, type ClaudeActivityState, type ClaudeActivityTarget, type ClaudeInboxItem, type ClaudeSessionSummary } from './claudeActivity'
 
 /**
  * Browser end of the "Bring your own Claude" bridge.
@@ -80,11 +80,21 @@ export interface ClaudeBridgeManagerDeps {
   getRemixMCPServer: () => RemixMCPServer | undefined
   getToken: () => Promise<string | null>
   mcpBaseUrl: () => string
+  /** Bring the Claude console into view when Claude starts working. */
+  revealConsole?: () => Promise<void>
 }
 
 const LS_ENABLED = 'remix.claudeBridge.enabled'
 const LS_ROUTE = 'remix.claudeBridge.routeChat'
 const LS_APPROVALS = 'remix.claudeBridge.approvals'
+const LS_FOLLOW = 'remix.claudeBridge.follow'
+const LS_SESSIONS = 'remix.claudeBridge.sessions'
+const SESSIONS_MAX = 10
+const SESSION_ITEMS_MAX = 60
+const INBOX_MAX = 20
+const INBOX_TEXT_MAX = 20_000
+/** A transaction step still running after this long on a wallet provider is waiting for the user to confirm. */
+const WALLET_WAIT_MS = 1500
 const APPROVAL_TIMEOUT_MS = 5 * 60_000
 const ACTIVITY_MAX = 100
 /** Calls this close together belong to one working session. */
@@ -162,6 +172,11 @@ const KNOWHOW_TOOLS = [
     }
   },
   {
+    name: 'remix_inbox',
+    description: 'Things the user sent you from the Remix IDE with "Send to Claude": compile errors, selected code, failed transactions, questions about a line. Call it when the user says "look at what I sent", "this error", "check Remix" or similar. New items are also attached to your next Remix tool result.',
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
     name: 'remix_dapp',
     description: 'Remix QuickDapp: generate or update a web frontend (DApp) for deployed contracts. Call with action "help" first to get every action and its parameter schema, then {action, args}.',
     inputSchema: {
@@ -175,7 +190,7 @@ const KNOWHOW_TOOLS = [
   }
 ]
 const BRIDGE_TOOL_NAMES = new Set([...BRIDGE_TOOLS, ...KNOWHOW_TOOLS].map(t => t.name))
-const BRIDGE_SAFE_TOOLS = new Set(['workspace_snapshot', 'get_current_file', 'get_opened_files', 'get_contract_abi', 'remix_skills_list', 'remix_skill'])
+const BRIDGE_SAFE_TOOLS = new Set(['remix_inbox', 'workspace_snapshot', 'get_current_file', 'get_opened_files', 'get_contract_abi', 'remix_skills_list', 'remix_skill'])
 /** Server tools the bridge runs itself, so edits land in the file instead of waiting in an editor diff. */
 const BRIDGE_OVERRIDE_TOOLS = new Set(['file_replace'])
 /** Large DApp-generator schemas (~5k tokens) are reached through remix_dapp instead of the tool list. */
@@ -228,6 +243,28 @@ function lsSet(key: string, value: boolean) {
 
 const CHAT_ROUTING_ENABLED = false
 
+function lsGetJson<T>(key: string, fallback: T): T {
+  try {
+    const v = window.localStorage.getItem(key)
+    return v ? JSON.parse(v) as T : fallback
+  } catch {
+    return fallback
+  }
+}
+
+/** How Claude reads items sent from the IDE, both attached to a tool result and from remix_inbox. */
+function inboxMessage(items: ClaudeInboxItem[], attached: boolean): string {
+  const head = attached
+    ? `📌 The user sent you ${items.length === 1 ? 'something' : `${items.length} things`} from the Remix IDE ("Send to Claude") while you were working. Finish the step you are on, then treat this as their next request:`
+    : `The user sent you ${items.length === 1 ? 'this' : `these ${items.length} items`} from the Remix IDE ("Send to Claude"). Treat it as their request:`
+  const body = items.map((it, i) => {
+    // The title is usually the text's first line: don't repeat it
+    const title = it.text.replace(/\s+/g, ' ').startsWith(it.title) ? '' : `${it.title}\n`
+    return `${items.length > 1 ? `${i + 1}. ` : ''}${it.source ? `[from ${it.source}] ` : ''}${title}${it.text}`
+  }).join('\n\n')
+  return `${head}\n\n${body}`
+}
+
 export class ClaudeBridgeManager {
   private ws: WebSocket | null = null
   private enabled = false
@@ -261,6 +298,10 @@ export class ClaudeBridgeManager {
   private workingTimer: any = null
   private wizardRequestedAt: number | null = null
   private activityRequestedAt: number | null = null
+  private sessions: ClaudeSessionSummary[] = lsGetJson<ClaudeSessionSummary[]>(LS_SESSIONS, [])
+  private inbox: ClaudeInboxItem[] = []
+  private follow = lsGet(LS_FOLLOW, true)
+  private baseTitle: string | null = null
 
   constructor(private deps: ClaudeBridgeManagerDeps) {
     this.enabled = lsGet(LS_ENABLED, false)
@@ -285,6 +326,8 @@ export class ClaudeBridgeManager {
   disable(): ClaudeBridgeStatus {
     this.enabled = false
     lsSet(LS_ENABLED, false)
+    // Lets the gateway tell Claude that the user switched Claude mode off, rather than "no tab open"
+    this.send({ type: 'mode_off' })
     this.finishChat('Claude Code bridge was turned off.')
     this.teardown('off')
     return this.getStatus()
@@ -317,15 +360,57 @@ export class ClaudeBridgeManager {
       items: this.activity,
       working: this.isWorking(),
       paused: this.paused,
-      sessionStartedAt: this.sessionStartedAt
+      sessionStartedAt: this.sessionStartedAt,
+      sessions: this.sessions,
+      inbox: this.inbox,
+      follow: this.follow
     }
   }
 
   clearActivity(): ClaudeActivityState {
+    this.archiveSession()
+    this.inbox = this.inbox.filter(i => !i.deliveredAt)
     this.activity = this.activity.filter(a => a.status === 'running')
     this.sessionStartedAt = null
     this.activityChanged()
     return this.getActivity()
+  }
+
+  /** Follow Claude: the editor and side panel go where Claude works. */
+  setFollow(on: boolean): ClaudeActivityState {
+    this.follow = !!on
+    lsSet(LS_FOLLOW, this.follow)
+    this.activityChanged()
+    return this.getActivity()
+  }
+
+  /** "Send to Claude": queue something for the user's Claude; it reaches Claude with its next Remix call or via remix_inbox. */
+  sendToClaude(text: string, meta: { title?: string; source?: string } = {}): ClaudeInboxItem {
+    const clean = String(text || '').trim()
+    const firstLine = clean.split('\n').find(l => l.trim()) || 'Request from Remix'
+    const item: ClaudeInboxItem = {
+      id: `i${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      title: (meta.title || firstLine).replace(/\s+/g, ' ').slice(0, 120),
+      text: clean.slice(0, INBOX_TEXT_MAX),
+      source: meta.source,
+      at: Date.now()
+    }
+    this.inbox = [...this.inbox, item].slice(-INBOX_MAX)
+    this.activityChanged()
+    return item
+  }
+
+  removeInboxItem(id: string): ClaudeActivityState {
+    this.inbox = this.inbox.filter(i => i.id !== id)
+    this.activityChanged()
+    return this.getActivity()
+  }
+
+  /** Clicking a step: show its file or plugin panel. */
+  async openTarget(target: ClaudeActivityTarget | undefined) {
+    if (!target) return
+    if (target.panel) await this.showPanel(target.panel, true)
+    if (target.file) await this.deps.plugin.call('fileManager', 'open', target.file).catch(() => {})
   }
 
   requestWizard(): ClaudeBridgeStatus {
@@ -518,6 +603,7 @@ export class ClaudeBridgeManager {
   }
 
   private changed() {
+    this.updateTitle()
     this.deps.plugin.emit('claudeBridgeStatusChanged', this.getStatus())
   }
 
@@ -771,6 +857,7 @@ export class ClaudeBridgeManager {
           result = res?.error ? fail(res.error.message) : res?.result
         }
         if (!UNCAPPED_TOOLS.has(action)) result = capResult(result, action)
+        if (action !== 'remix_inbox') result = this.attachInbox(result)
       } catch (e) {
         this.endActivity(item, 'error', (e as any)?.message)
         throw e
@@ -798,16 +885,20 @@ export class ClaudeBridgeManager {
     const now = Date.now()
     const newSession = !this.sessionStartedAt || now - this.lastCallAt > ACTIVITY_SESSION_GAP_MS
     if (newSession) {
+      this.archiveSession()
       this.sessionStartedAt = now
-      // Make it obvious that Claude took over: bring the AI panel (and its timeline) into view
-      this.deps.plugin.call('menuicons', 'select', 'remixaiassistant').catch(() => {})
+      // Make it obvious that Claude took over: bring the Claude console into view
+      if (this.deps.revealConsole) this.deps.revealConsole().catch(() => {})
+      else this.deps.plugin.call('menuicons', 'select', 'remixaiassistant').catch(() => {})
       this.deps.plugin.call('notification', 'toast', `${client} is working in your IDE. Follow along in the AI panel.`).catch(() => {})
     }
     const { label, detail } = describeToolCall(tool, args)
     const item: ClaudeActivityItem = {
       id: `a${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-      tool, label, detail, status: 'running', client, startedAt: now
+      tool, label, detail, status: 'running', client, startedAt: now, target: activityTarget(tool, args)
     }
+    if (this.follow && item.target?.panel) void this.showPanel(item.target.panel, false)
+    if (TX_TOOLS.has(tool)) void this.watchWallet(item)
     this.lastCallAt = now
     this.activity = [...this.activity, item].slice(-ACTIVITY_MAX)
     this.activityChanged()
@@ -820,6 +911,9 @@ export class ClaudeBridgeManager {
     this.lastCallAt = Date.now()
     this.activity = this.activity.map(a => a.id === item.id ? { ...a, status, endedAt: Date.now(), error: error ? error.slice(0, 300) : undefined } : a)
     item.status = status
+    if (this.follow && status === 'ok' && item.target?.file && followsFile(item.tool)) {
+      this.deps.plugin.call('fileManager', 'open', item.target.file).catch(() => {})
+    }
     this.activityChanged()
     // Let the "working" indicator fall back to idle once Claude goes quiet
     clearTimeout(this.workingTimer)
@@ -827,7 +921,89 @@ export class ClaudeBridgeManager {
   }
 
   private activityChanged() {
+    this.updateTitle()
     this.deps.plugin.emit('claudeBridgeActivity', this.getActivity())
+  }
+
+  /** Keep the finished session so the console can list it after a new one starts or the timeline is cleared. */
+  private archiveSession() {
+    const since = this.sessionStartedAt
+    if (!since) return
+    const items = this.activity.filter(a => a.startedAt >= since && a.status !== 'running')
+    if (!items.length) return
+    const summary: ClaudeSessionSummary = {
+      id: `s${since.toString(36)}`,
+      client: items[items.length - 1].client || 'Claude',
+      startedAt: items[0].startedAt,
+      endedAt: items[items.length - 1].endedAt || items[items.length - 1].startedAt,
+      steps: items.filter(i => i.status !== 'paused').length,
+      failed: items.filter(i => i.status === 'error').length,
+      items: items.slice(-SESSION_ITEMS_MAX).map(({ id, tool, label, detail, status, target }) => ({ id, tool, label, detail, status, target }))
+    }
+    this.sessions = [summary, ...this.sessions.filter(x => x.id !== summary.id)].slice(0, SESSIONS_MAX)
+    try { window.localStorage.setItem(LS_SESSIONS, JSON.stringify(this.sessions)) } catch { /* private mode or full */ }
+  }
+
+  private pendingInbox() {
+    return this.inbox.filter(i => !i.deliveredAt)
+  }
+
+  private takeInbox(): ClaudeInboxItem[] {
+    const pending = this.pendingInbox()
+    if (!pending.length) return []
+    const now = Date.now()
+    this.inbox = this.inbox.map(i => i.deliveredAt ? i : { ...i, deliveredAt: now })
+    this.activityChanged()
+    return pending
+  }
+
+  /** New "Send to Claude" items ride along with whatever tool result goes back to Claude next. */
+  private attachInbox(result: any) {
+    if (!this.pendingInbox().length || !Array.isArray(result?.content)) return result
+    const items = this.takeInbox()
+    const note = { type: 'text', text: `\n---\n${inboxMessage(items, true)}` }
+    const content = [...result.content, note]
+    return { ...result, content }
+  }
+
+  /** Follow Claude: show the plugin Claude is using, unless that would push the AI chat out of the left panel. */
+  private async showPanel(panel: string, userAsked: boolean) {
+    try {
+      const left = await this.deps.plugin.call('sidePanel', 'currentFocus')
+      if (left === panel) return
+      if (!userAsked && left === 'remixaiassistant') return
+      if (!(await this.deps.plugin.call('manager', 'isActive', panel))) {
+        if (!userAsked) return
+        await this.deps.plugin.call('manager', 'activatePlugin', panel)
+      }
+      await this.deps.plugin.call('menuicons', 'select', panel)
+    } catch { /* panel not available */ }
+  }
+
+  /** On a wallet provider a transaction that doesn't return quickly is waiting for the user's confirmation. */
+  private async watchWallet(item: ClaudeActivityItem) {
+    const provider = String(await this.deps.plugin.call('blockchain', 'getProvider').catch(() => '') || '')
+    if (!/injected|walletconnect|metamask/i.test(provider)) return
+    await new Promise(r => setTimeout(r, WALLET_WAIT_MS))
+    if (item.status !== 'running') return
+    this.activity = this.activity.map(a => a.id === item.id ? { ...a, needsWallet: true } : a)
+    item.needsWallet = true
+    this.activityChanged()
+    this.deps.plugin.call('notification', 'toast', `${item.client || 'Claude'} needs you: confirm the transaction in your wallet.`).catch(() => {})
+  }
+
+  /** The browser tab tells users on another window or screen that Claude is working or needs them. */
+  private updateTitle() {
+    if (typeof document === 'undefined') return
+    if (this.baseTitle === null) this.baseTitle = document.title
+    let prefix = ''
+    if (this.enabled) {
+      if (this.activity.some(a => a.status === 'running' && a.needsWallet)) prefix = '⚠ Confirm in your wallet · '
+      else if (this.paused) prefix = '❚❚ Claude paused · '
+      else if (this.isWorking()) prefix = '● Claude is working · '
+    }
+    const next = prefix + this.baseTitle
+    if (document.title !== next) document.title = next
   }
 
   private async waitForServer(): Promise<RemixMCPServer | undefined> {
@@ -865,6 +1041,14 @@ export class ClaudeBridgeManager {
   private async runBridgeTool(name: string, args: any) {
     const fm = (method: string, ...a: any[]) => this.deps.plugin.call('fileManager', method, ...a)
     switch (name) {
+    case 'remix_inbox': {
+      const pending = this.takeInbox()
+      if (pending.length) return ok(inboxMessage(pending, false))
+      const recent = this.inbox.slice(-3)
+      return ok(recent.length
+        ? `Nothing new. Recently sent (already delivered):\n\n${recent.map(i => `- ${i.title}${i.source ? ` (from ${i.source})` : ''}`).join('\n')}`
+        : 'Nothing has been sent from Remix. The user can press "Ask AI" / "Send to Claude" buttons in the IDE to send you errors, code or transactions.')
+    }
     case 'get_current_file': {
       const file = await fm('getCurrentFile').catch(() => null)
       return ok(file ? { path: file } : { path: null, note: 'No file is open in the editor.' })

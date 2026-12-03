@@ -36,7 +36,7 @@ const profile = {
     'isUsingOwnApiKey', 'getApiKeyStatus', 'fallbackToProxy',
     'getRouteStatus', 'audit_category_match', 'getCompletionStatus',
     'enableClaudeBridge', 'disableClaudeBridge', 'getClaudeBridgeStatus', 'setClaudeBridgeRouteChat', 'setClaudeBridgeApprovals', 'rotateClaudeBridgeToken', 'revokeClaudeBridgeGrant',
-    'getClaudeBridgeActivity', 'setClaudeBridgePaused', 'clearClaudeBridgeActivity', 'openClaudeWizard', 'showClaudeActivity', 'openClaude'
+    'getClaudeBridgeActivity', 'setClaudeBridgePaused', 'clearClaudeBridgeActivity', 'openClaudeWizard', 'showClaudeActivity', 'openClaude', 'isClaudeMode', 'sendToClaude', 'removeClaudeInboxItem', 'setClaudeFollow', 'openClaudeActivityTarget'
   ],
   events: [
     'modelChanged',
@@ -135,7 +135,8 @@ export class RemixAIPlugin extends Plugin {
       plugin: this as any,
       getRemixMCPServer: () => this.remixMCPServer,
       getToken: this.getMcpAuthToken,
-      mcpBaseUrl: () => endpointUrls.mcp
+      mcpBaseUrl: () => endpointUrls.mcp,
+      revealConsole: () => this.revealAssistantInRightPanel(true)
     })
     this.deepAgentEnabled = true
 
@@ -1507,10 +1508,14 @@ export class RemixAIPlugin extends Plugin {
    * Claude entry points show the chat in the right panel, next to the editor and the deploy panel, whatever the
    * current layout: leaves AI mode, moves the chat over from the left panel and unhides the right panel.
    */
-  private async revealAssistantInRightPanel() {
+  private async revealAssistantInRightPanel(auto = false) {
     try {
       await this.call('manager', 'activatePlugin', 'remixaiassistant')
-      if (await this.call('remixaiassistant' as any, 'isAIModeActive')) await this.call('remixaiassistant' as any, 'restorePanel')
+      if (await this.call('remixaiassistant' as any, 'isAIModeActive')) {
+        // Claude started on its own: AI mode already shows the console, don't rearrange the user's layout
+        if (auto) return
+        await this.call('remixaiassistant' as any, 'restorePanel')
+      }
       if (await this.call('rightSidePanel' as any, 'currentFocus') !== 'remixaiassistant') {
         await this.call('sidePanel' as any, 'pinView', await this.call('remixaiassistant' as any, 'getProfile'))
       }
@@ -1526,6 +1531,30 @@ export class RemixAIPlugin extends Plugin {
     const s = this.claudeBridge.getStatus()
     const setUp = s.enabled && s.state === 'connected' && (s.agents.length > 0 || (s.grants || []).length > 0)
     return setUp ? this.showClaudeActivity() : this.openClaudeWizard()
+  }
+
+  /** Claude mode: the user's own Claude drives the IDE and the AI panel is its console (no Remix AI chat). */
+  isClaudeMode(): boolean {
+    return !!this.claudeBridge?.getStatus().enabled
+  }
+
+  /** "Ask AI" in Claude mode: hand the request to the user's Claude instead of Remix AI. */
+  sendToClaude(text: string, meta: { title?: string; source?: string } = {}) {
+    const item = this.claudeBridge.sendToClaude(text, meta)
+    void this.revealAssistantInRightPanel(true)
+    return item
+  }
+
+  removeClaudeInboxItem(id: string) {
+    return this.claudeBridge.removeInboxItem(id)
+  }
+
+  setClaudeFollow(on: boolean) {
+    return this.claudeBridge.setFollow(on)
+  }
+
+  openClaudeActivityTarget(target: { file?: string; panel?: string }) {
+    return this.claudeBridge.openTarget(target)
   }
 
   rotateClaudeBridgeToken() {

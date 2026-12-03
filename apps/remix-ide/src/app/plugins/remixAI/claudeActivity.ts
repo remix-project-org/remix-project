@@ -9,6 +9,34 @@ export interface ClaudeActivityItem {
   client?: string
   startedAt: number
   endedAt?: number
+  /** Where this step happens in the IDE: clicking it (or Follow Claude) goes there. */
+  target?: ClaudeActivityTarget
+  /** A transaction on a real network: the user has to confirm it in their wallet. */
+  needsWallet?: boolean
+}
+
+export interface ClaudeActivityTarget { file?: string; panel?: string }
+
+/** A finished working session, kept so the Claude console can show what happened earlier. */
+export interface ClaudeSessionSummary {
+  id: string
+  client: string
+  startedAt: number
+  endedAt: number
+  steps: number
+  failed: number
+  items: Pick<ClaudeActivityItem, 'id' | 'tool' | 'label' | 'detail' | 'status' | 'target'>[]
+}
+
+/** Something the user sent to Claude from the IDE ("Ask AI" buttons in Claude mode). */
+export interface ClaudeInboxItem {
+  id: string
+  title: string
+  text: string
+  source?: string
+  at: number
+  /** When Claude received it (attached to a tool result or read with remix_inbox). */
+  deliveredAt?: number
 }
 
 export interface ClaudeActivityState {
@@ -16,6 +44,9 @@ export interface ClaudeActivityState {
   working: boolean
   paused: boolean
   sessionStartedAt: number | null
+  sessions: ClaudeSessionSummary[]
+  inbox: ClaudeInboxItem[]
+  follow: boolean
 }
 
 const base = (p: unknown) => typeof p === 'string' && p ? p.split('/').pop() || p : ''
@@ -73,6 +104,38 @@ export function describeToolCall(tool: string, args: any = {}): { label: string;
   case 'get_ui_map': case 'inspect_ui': case 'get_ui_state': return { label: 'Looking at the IDE' }
   case 'remix_skill': case 'remix_skills_list': case 'remix_guide': return { label: 'Reading Remix know-how' }
   case 'switch_model': return { label: 'Switching the AI model' }
+  case 'remix_inbox': return { label: 'Reading what you sent' }
   default: return { label: tool.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase()) }
   }
+}
+
+const PANEL_OF: Record<string, string> = {
+  solidity_compile: 'solidity', set_compiler_config: 'solidity', get_compilation_result: 'solidity',
+  deploy_contract: 'udapp', call_contract: 'udapp', send_transaction: 'udapp', simulate_transaction: 'udapp',
+  set_execution_environment: 'udapp', get_deployed_contracts: 'udapp', get_user_accounts: 'udapp', set_selected_account: 'udapp',
+  start_debug_session: 'debugger',
+  generate_dapp: 'quick-dapp-v2', generate_graph_dapp: 'quick-dapp-v2', generate_zk_dapp: 'quick-dapp-v2', generate_noir_zk_dapp: 'quick-dapp-v2', update_dapp: 'quick-dapp-v2'
+}
+/** Steps whose file is worth showing in the editor; reads are too frequent to follow. */
+const FILE_FOLLOW_TOOLS = new Set(['file_write', 'file_replace', 'open_file', 'solidity_compile', 'run_script'])
+/** Steps that can send a transaction, so a real network asks for a wallet confirmation. */
+export const TX_TOOLS = new Set(['deploy_contract', 'call_contract', 'send_transaction', 'run_script'])
+
+/** Where a step happens in the IDE: the file it changes and/or the plugin panel it uses. */
+export function activityTarget(tool: string, args: any = {}): ClaudeActivityTarget | undefined {
+  const a = args || {}
+  const file = a.path || a.filePath || a.file || a.fileName
+  const target: ClaudeActivityTarget = {}
+  if (typeof file === 'string' && file && (FILE_FOLLOW_TOOLS.has(tool) || /^file_|read_file/.test(tool))) target.file = file
+  if (tool === 'workspace_write_files') {
+    const first = Object.keys(a.files || {})[0]
+    if (first) target.file = first
+  }
+  if (PANEL_OF[tool]) target.panel = PANEL_OF[tool]
+  return target.file || target.panel ? target : undefined
+}
+
+/** Follow Claude opens files Claude changes, not every file it reads. */
+export function followsFile(tool: string) {
+  return FILE_FOLLOW_TOOLS.has(tool) || tool === 'workspace_write_files'
 }
