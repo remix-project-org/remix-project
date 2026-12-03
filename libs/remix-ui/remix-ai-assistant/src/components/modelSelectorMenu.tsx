@@ -215,6 +215,10 @@ export default function ModelSelectorMenu(props: ModelSelectorMenuProps) {
 
   const needsKey = (model: AIModel) => byokKeyState(model, keyPresence) === 'needs-key'
 
+  // Fixes local Ollama not appearing in the low-cost tier
+  const passesCheapFilter = (model: AIModel) =>
+    !cheapOnly || isCheapModel(model) || model.provider === 'ollama'
+
   /** A locked row stays visible only if it has somewhere to send the user. */
   const isVisible = (model: AIModel) =>
     model.available || needsKey(model) || lockedLeadsToPlans || lockedComingSoon
@@ -246,7 +250,7 @@ export default function ModelSelectorMenu(props: ModelSelectorMenuProps) {
     const byProvider = new Map<string, AIModel[]>()
     for (const model of props.availableModels) {
       if (isSignInModel(model) || isAutoModel(model)) continue
-      if (cheapOnly && !isCheapModel(model)) continue
+      if (!passesCheapFilter(model)) continue
       const vendor = modelVendor(model)
       const list = byProvider.get(vendor) ?? []
       list.push(model)
@@ -314,7 +318,7 @@ export default function ModelSelectorMenu(props: ModelSelectorMenuProps) {
   const [recentKeys] = useState(readRecentModels)
   const recentModels = searching ? [] : recentKeys
     .map(key => props.availableModels.find(m => modelKey(m) === key))
-    .filter((m): m is AIModel => !!m && m.available && !isSignInModel(m) && !isAutoModel(m) && (!cheapOnly || isCheapModel(m)))
+    .filter((m): m is AIModel => !!m && m.available && !isSignInModel(m) && !isAutoModel(m) && passesCheapFilter(m))
 
   // Rows the arrow keys walk through, in screen order.
   const rows: MenuRow[] = [
