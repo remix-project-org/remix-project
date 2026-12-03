@@ -658,9 +658,13 @@ export class RemixAIPlugin extends Plugin {
    * PROVIDER_NOT_SPECIFIED, which tells the user nothing, so fail with the
    * real reason instead: the agent that serves these models is not running.
    */
+  private remoteRouteServes(provider: string | undefined): boolean {
+    return provider === 'openai' || provider === 'mistralai' || provider === 'anthropic'
+  }
+
   private assertRemoteRouteServes(params: IParams): void {
     const provider = params?.provider ?? this.selectedModel?.provider
-    if (provider === 'openai' || provider === 'mistralai' || provider === 'anthropic') return
+    if (this.remoteRouteServes(provider)) return
     const error: any = new Error('The AI agent could not start. Please try again, or reload Remix if it keeps happening.')
     error.aiError = { code: 'AGENT_UNAVAILABLE', message: error.message, status: 0, details: { provider, model: this.selectedModelId } }
     throw error
@@ -835,6 +839,7 @@ export class RemixAIPlugin extends Plugin {
               source: 'structured' as const
             }
           } catch (e) {
+            if (!this.remoteRouteServes(this.selectedModel?.provider)) throw e
             remixAILogger.warn('[RemixAI Plugin] structured audit_category_match failed, falling back to a free-form reply', e)
           }
         }

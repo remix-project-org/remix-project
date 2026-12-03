@@ -1,7 +1,49 @@
 import { z } from 'zod'
 import { BaseChatModel } from '@langchain/core/language_models/chat_models'
 import { BaseMessage, HumanMessage } from '@langchain/core/messages'
+import { toJsonSchema } from '@langchain/core/utils/json_schema'
 import { remixAILogger } from './logger'
+import { parseLooseJson } from './auditTaxonomy'
+
+/**
+ * Models that answered a forced tool call (`tool_choice` 'tool'/'any') with a
+ * 400, e.g. Claude Sonnet 5.5: every provider OpenRouter tried refused it.
+ */
+const rejectsForcedToolChoice = new Set<string>()
+
+function modelKey(model: BaseChatModel): string {
+  const m = model as any
+  return String(m.model ?? m.modelName ?? m.modelId ?? '')
+}
+
+function httpStatus(error: any): number | undefined {
+  const status = error?.status ?? error?.response?.status
+  return typeof status === 'number' ? status : undefined
+}
+
+/** OpenRouter's message is just "Provider returned error"; the reason is in `error.metadata.raw`. */
+function isForcedToolChoiceRejection(error: any): boolean {
+  let text = String(error?.message ?? '')
+  try {
+    text += JSON.stringify(error?.error ?? error?.response?.data ?? '')
+  } catch { /* circular: the message alone */ }
+  return /tool_choice/i.test(text) && /not supported/i.test(text)
+}
+
+/** Structured output without tool calling: the schema goes in the prompt and the reply is parsed as JSON. */
+async function invokeForJsonText(model: BaseChatModel, schema: z.ZodType<any>, messages: BaseMessage[], name: string): Promise<unknown> {
+  const jsonSchema = JSON.stringify(toJsonSchema(schema as any))
+  const reply = await model.invoke([
+    ...messages,
+    new HumanMessage(`Reply with ONLY a JSON object for "${name}" that matches this JSON schema. No prose, no markdown fences.\n${jsonSchema}`)
+  ])
+  const text = typeof reply.content === 'string'
+    ? reply.content
+    : reply.content.map((part: any) => (part?.type === 'text' ? part.text : '')).join('')
+  const parsed = parseLooseJson(text)
+  if (parsed === null) throw new Error('The reply was not valid JSON')
+  return parsed
+}
 
 export type StructuredMethod = 'functionCalling' | 'jsonSchema' | 'jsonMode'
 
@@ -48,15 +90,26 @@ export async function generateStructured<T>(
 
   const runningMessages: BaseMessage[] = [...messages]
   let lastError: unknown
+  const key = modelKey(model)
+  let asText = !!key && rejectsForcedToolChoice.has(key)
 
   for (let attempt = 0; attempt <= maxRepairs; attempt++) {
     try {
-      const raw = await structured.invoke(runningMessages)
+      const raw = asText ? await invokeForJsonText(model, schema, runningMessages, name) : await structured.invoke(runningMessages)
       // Double-validate: some providers return loosely-typed objects.
       return schema.parse(raw)
     } catch (error: any) {
       lastError = error
-      if (attempt === maxRepairs) break
+      if (!asText && isForcedToolChoiceRejection(error)) {
+        // Not a repair: the same request in a form the model accepts.
+        remixAILogger.warn(`[structuredOutput] "${name}": the model refuses a forced tool call, asking for JSON text instead`)
+        if (key) rejectsForcedToolChoice.add(key)
+        asText = true
+        attempt--
+        continue
+      }
+      // A provider error (4xx/5xx) is not fixed by re-prompting.
+      if (attempt === maxRepairs || httpStatus(error)) break
       const detail = error?.message ? String(error.message) : String(error)
       remixAILogger.warn(`[structuredOutput] "${name}" attempt ${attempt + 1} failed, repairing:`, detail)
       runningMessages.push(
