@@ -215,6 +215,10 @@ export default function ModelSelectorMenu(props: ModelSelectorMenuProps) {
 
   const needsKey = (model: AIModel) => byokKeyState(model, keyPresence) === 'needs-key'
 
+  // Fixes local Ollama not appearing in the low-cost tier
+  const passesCheapFilter = (model: AIModel) =>
+    !cheapOnly || isCheapModel(model) || model.provider === 'ollama'
+
   /** A locked row stays visible only if it has somewhere to send the user. */
   const isVisible = (model: AIModel) =>
     model.available || needsKey(model) || lockedLeadsToPlans || lockedComingSoon
@@ -246,7 +250,7 @@ export default function ModelSelectorMenu(props: ModelSelectorMenuProps) {
     const byProvider = new Map<string, AIModel[]>()
     for (const model of props.availableModels) {
       if (isSignInModel(model) || isAutoModel(model)) continue
-      if (cheapOnly && !isCheapModel(model)) continue
+      if (!passesCheapFilter(model)) continue
       const vendor = modelVendor(model)
       const list = byProvider.get(vendor) ?? []
       list.push(model)
@@ -314,7 +318,7 @@ export default function ModelSelectorMenu(props: ModelSelectorMenuProps) {
   const [recentKeys] = useState(readRecentModels)
   const recentModels = searching ? [] : recentKeys
     .map(key => props.availableModels.find(m => modelKey(m) === key))
-    .filter((m): m is AIModel => !!m && m.available && !isSignInModel(m) && !isAutoModel(m) && (!cheapOnly || isCheapModel(m)))
+    .filter((m): m is AIModel => !!m && m.available && !isSignInModel(m) && !isAutoModel(m) && passesCheapFilter(m))
 
   // Rows the arrow keys walk through, in screen order.
   const rows: MenuRow[] = [
@@ -462,6 +466,7 @@ export default function ModelSelectorMenu(props: ModelSelectorMenuProps) {
           const open = isOpen(group.provider)
           const ownsSelection = group.provider === selectedProvider
           const keyState = groupKeyState(group.models, keyPresence)
+          const offerKey = keyState === 'needs-key' || (group.provider === 'openrouter' && !keyState)
           return (
             <div key={group.provider} className="rai-mm-group" data-id={`ai-provider-group-${group.provider}`}>
               <button
@@ -489,12 +494,12 @@ export default function ModelSelectorMenu(props: ModelSelectorMenuProps) {
                     <i className="fa-solid fa-key"></i>Your API key
                   </span>
                 )}
-                {keyState === 'needs-key' && (
+                {offerKey && (
                   <span
                     role="button"
                     className="rai-mm-key-link"
                     data-id={`ai-provider-key-${group.provider}`}
-                    data-key-state={keyState}
+                    data-key-state={keyState ?? 'optional-key'}
                     title={`Add your ${label} API key`}
                     onClick={(e) => {
                       // The note sits inside the header: don't also toggle it.
