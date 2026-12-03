@@ -7307,7 +7307,7 @@ const SignInPromptScreen: React.FC<{
             <span className="pm-signin-strip__auth">
               <span className="pm-signin-strip__hint">Already have an account?</span>
               <button
-                className="pm-signin__btn pm-signin__btn--ghost pm-signin-strip__btn"
+                className="pm-signin__btn pm-signin__btn--primary pm-signin-strip__btn"
                 onClick={handleSignIn}
                 disabled={pending}
                 data-id="planManagerSignIn"
