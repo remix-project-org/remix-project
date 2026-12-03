@@ -1,5 +1,7 @@
 
 export { DeepAgentInferencer } from './DeepAgentInferencer'
+export { screenshotConsent } from './screenshotConsent'
+export { screenshotBuffer, SCREENSHOT_MARKER_RE } from './visionBuffer'
 export { RemixFilesystemBackend } from './RemixFilesystemBackend'
 
 export {

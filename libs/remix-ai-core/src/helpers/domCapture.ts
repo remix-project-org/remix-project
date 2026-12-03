@@ -317,8 +317,9 @@ export async function captureElementPng(target: HTMLElement): Promise<CaptureRes
 // Remix's own ModalDialog is a `.modal` shown with an inline `display: block`
 // and kept in the DOM with `display: none` when closed — it never gets `.show`.
 // react-bootstrap modals do get `.show`. Other blocking overlays (plan manager,
-// desktop redirect) mark themselves aria-modal. A bare role="dialog" is not
-// enough: the nudge callout uses it for a non-blocking bubble.
+// desktop redirect, the template/checklist/skills explorers) mark themselves
+// aria-modal. A bare role="dialog" is not enough: the nudge callout uses it for
+// a non-blocking bubble.
 const OVERLAY_SELECTOR = '.modal, [role="dialog"][aria-modal="true"], [role="alertdialog"]'
 
 function isDisplayed(el: HTMLElement): boolean {
@@ -345,7 +346,8 @@ export function findOpenOverlay(): HTMLElement | null {
  * than the full-viewport backdrop around it.
  */
 export function overlayCaptureTarget(overlay: HTMLElement): HTMLElement {
-  const content = overlay.querySelector<HTMLElement>('.modal-content') || overlay.querySelector<HTMLElement>('.modal-dialog')
+  const content = overlay.querySelector<HTMLElement>('.modal-content') || overlay.querySelector<HTMLElement>('.modal-dialog') ||
+    overlay.querySelector<HTMLElement>('[class*="explorer-modal-container"]')
   return content && isDisplayed(content) ? content : overlay
 }
 

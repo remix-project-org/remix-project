@@ -20,7 +20,7 @@ import { CODE_REVIEWER_SUBAGENT_PROMPT } from '../inferencers/deepagent/prompts/
 import { WEB3_EDUCATOR_SUBAGENT_PROMPT } from '../inferencers/deepagent/prompts/subagents/web3EducatorPrompt'
 import { renderAudienceLabels, renderAudienceTargets } from '../helpers/auditTaxonomy'
 
-export const REMIX_BRIDGE_KNOWHOW_VERSION = '5'
+export const REMIX_BRIDGE_KNOWHOW_VERSION = '6'
 
 export const REMIX_ARGUMENT_FORMATS = `Argument formats for deploy_contract / call_contract / send_transaction:
 - address: 0x + 40 hex chars
@@ -43,6 +43,8 @@ WORKFLOW
 4. Failed transaction: start_debug_session with the tx hash, then the decode_*, get_stack_at, storage_view_at tools to find the failing line.
 5. Static analysis: slither_scan. Architecture and patterns: classify_contract. Tutorials: tutorials_list / start_tutorial.
 6. Unit conversions (wei/ether/hex/timestamps): always use the conversion tools.
+7. New project or "which templates are there": list_workspace_templates, show the fitting options in chat (with their options such as mintable/pausable/upgradeable), then create_workspace. Never open the workspace dialog for this.
+8. Audit checklists: list_audit_checklists (with the file) gives the categories and what is already saved; suggest the ones that fit the contract, save them with save_audit_checklists and start the audit with the CONTRACT/FILE/CHECKLISTS/RUN it returns. Never drive the checklist dialog for this.
 
 KNOWLEDGE
 - remix_skills_list returns ~100 curated Ethereum skills (OpenZeppelin import paths, security, gas optimization, testing, Uniswap, Chainlink, ENS, Circle, L2s, ...). Before non-trivial work in one of those areas call remix_skill with the id and follow it. Load only what you need.
@@ -134,6 +136,7 @@ export const REMIX_AUDIT_WORKFLOW = `Remix comprehensive audit (parallel). Work 
 
 Inputs: CONTRACT, FILE, CHECKLISTS (a folder audits/<CONTRACT>/ and optionally the checklist names), RUN, optional RESUME. When a Remix message gives them ("passing it these values verbatim"), use them exactly. Otherwise derive them: FILE = the given path or get_current_file; CONTRACT = the main contract name in FILE; CHECKLISTS = audits/<CONTRACT>/; RUN = run-<YYYY-MM-DD-HHMMSS> (local time).
 
+0) If the user names checklists that are not saved yet, or none are saved and the user wants a checklist audit, save them with save_audit_checklists (list_audit_checklists has the names) and use the values it returns.
 1) Discover: list the CHECKLISTS folder (directory_list / file_read) and collect every .md checklist in it. If RESUME is set, skip checklists that already have audit_reports/<CONTRACT>/<RUN>/<name>_security_audit_report.md.
 2) solidity_compile FILE first (slither_scan needs a compile result), then slither_scan FILE once. Keep a compact list of its findings (detector, impact, function, lines) to hand to every auditor.
 3) Fan out in ONE message with parallel Agent calls:

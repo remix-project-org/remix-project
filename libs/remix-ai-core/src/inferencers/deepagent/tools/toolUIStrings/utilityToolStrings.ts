@@ -47,6 +47,20 @@ export const utilityToolStrings: ToolUIStringRegistry = {
   tutorials_list: () =>
     'Listing tutorials...',
 
+  list_workspace_templates: () =>
+    'Listing workspace templates...',
+
+  create_workspace: (args: any) =>
+    args?.addToCurrentWorkspace ? `Adding ${args?.template || 'template'} files...` : `Creating ${args?.name || args?.template || 'a'} workspace...`,
+
+  list_audit_checklists: () =>
+    'Listing audit checklists...',
+
+  save_audit_checklists: (args: any) => {
+    const n = Array.isArray(args?.categories) ? args.categories.length : 0
+    return n ? `Saving ${n} audit checklist${n === 1 ? '' : 's'}...` : 'Saving audit checklists...'
+  },
+
   tutorials: (args) =>
     args.tutorial ? `Starting tutorial ${args.tutorial}` : 'Starting tutorial...',
 

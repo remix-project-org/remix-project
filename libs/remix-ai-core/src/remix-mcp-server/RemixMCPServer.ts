@@ -36,6 +36,8 @@ import { createCodeAnalysisTools } from './handlers/CodeAnalysisHandler';
 import { createContractClassificationTools } from './handlers/ContractClassifierHandler';
 import { createChartJsTools } from './handlers/ChartJsHandler';
 import { createTutorialsTools } from './handlers/TutorialsHandler';
+import { createWorkspaceTemplateTools } from './handlers/WorkspaceTemplatesHandler';
+import { createAuditChecklistTools } from './handlers/AuditChecklistHandler';
 import { createAmpTools } from './handlers/AmpHandler';
 import { createMathUtilsTools } from './handlers/MathUtilsHandler';
 import { createFoundryHardhatTools } from './handlers/FoundryHardhatHandler';
@@ -868,6 +870,10 @@ export class RemixMCPServer extends EventEmitter implements IRemixMCPServer {
       // Register tutorial tools
       const tutorialTools = createTutorialsTools();
       this._tools.registerBatch(tutorialTools);
+
+      // Workspace templates and audit checklists, so the AI can offer them in chat instead of driving the dialogs
+      this._tools.registerBatch(createWorkspaceTemplateTools());
+      this._tools.registerBatch(createAuditChecklistTools());
 
       // Register Amp tools
       /*

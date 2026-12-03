@@ -16,7 +16,12 @@ export interface AuditChecklistNode {
   data?: AuditChecklistNode[]
   id?: string
   question?: string
+  remediation?: string
+  references?: string[]
 }
+
+/** Where the checklist catalogue lives. The checklist dialog and the AI tools both read it from here. */
+export const AUDIT_CHECKLIST_URL = 'https://raw.githubusercontent.com/Cyfrin/audit-checklist/main/checklist.json'
 
 /** One selectable category, flattened, with just enough context to match on. */
 export interface AuditTaxonomyEntry {
@@ -323,6 +328,80 @@ export function computeLoadedCategories(data: AuditChecklistNode[] | undefined, 
     if (token && stems.has(token)) loaded.add(path)
   })
   return loaded
+}
+
+/** Display label for a path: the sub-category when there is one. */
+export function checklistLabel(path: string): string {
+  return path.includes('::') ? path.split('::')[1] : path
+}
+
+/** Items in one selectable category path (0 when the path is unknown). */
+export function countChecklistItems(data: AuditChecklistNode[] | undefined, path: string): number {
+  if (!Array.isArray(data)) return 0
+  const node = resolvePathNode(data, path)
+  return node ? collectChecklistLeaves(node.data).length : 0
+}
+
+function renderNestedChecklist(data: AuditChecklistNode[] = [], basePath = '', level = 4): string {
+  let markdown = ''
+  let itemIndex = 1
+  for (const item of data) {
+    const headerLevel = '#'.repeat(level)
+    if (isChecklistLeaf(item)) {
+      markdown += `${headerLevel} ${itemIndex}. ${item.question}\n\n`
+      markdown += `**Category Path:** ${basePath}\n\n`
+      markdown += `**Description:** ${item.description}\n\n`
+      if (item.remediation) markdown += `**Remediation:** ${item.remediation}\n\n`
+      if (item.references && item.references.length > 0) {
+        markdown += `**References:**\n`
+        item.references.forEach(ref => { markdown += `- [${ref}](${ref})\n` })
+        markdown += `\n`
+      }
+      markdown += `- [ ] **Status:** Not Checked\n`
+      markdown += `- [ ] **Finding:** N/A\n`
+      markdown += `- [ ] **Notes:** \n\n`
+      markdown += `---\n\n`
+      itemIndex++
+    } else {
+      const newPath = basePath ? `${basePath} → ${item.category}` : item.category
+      markdown += `${headerLevel} ${item.category}\n\n`
+      if (item.description) markdown += `${item.description}\n\n`
+      markdown += renderNestedChecklist(item.data, newPath, level + 1)
+    }
+  }
+  return markdown
+}
+
+/**
+ * The markdown checklist saved as `audits/<Contract>/<categoryFileToken>.md`.
+ * The auditor agents key off this exact shape, so the dialog and the AI tools
+ * must both produce it through here. Returns '' for an unknown path.
+ */
+export function renderChecklistMarkdown(
+  data: AuditChecklistNode[] | undefined,
+  categoryPath: string,
+  context: { contractName?: string, file?: string, date?: Date } = {}
+): string {
+  if (!Array.isArray(data)) return ''
+  const [mainName, subName] = categoryPath.includes('::') ? categoryPath.split('::') : [categoryPath, '']
+  const mainCategory = data.find(c => c && c.category === mainName)
+  if (!mainCategory) return ''
+  const node = subName ? resolvePathNode(data, categoryPath) : mainCategory
+  if (!node) return ''
+
+  const title = subName ? `${mainName} → ${subName}` : mainName
+  let markdown = `# Audit Checklist — ${title}\n\n`
+  if (context.contractName) markdown += `Contract: ${context.contractName} (${context.file})\n\n`
+  markdown += `Generated on: ${(context.date || new Date()).toISOString().split('T')[0]}\n\n`
+  if (node.description) markdown += `${node.description}\n\n`
+  markdown += renderNestedChecklist(node.data, title)
+  return markdown
+}
+
+/** Run folder id, e.g. `run-2026-12-03-201500` (local time), so names sort by time. */
+export function newAuditRunId(now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `run-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
 }
 
 /* -------------------------------------------------------------------------- */

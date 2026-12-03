@@ -8,6 +8,11 @@ import {
   computeLoadedCategories,
   latestRunFolder,
   unfinishedRunProgress,
+  renderChecklistMarkdown,
+  countChecklistItems,
+  checklistLabel,
+  newAuditRunId,
+  AUDIT_CHECKLIST_URL,
   AuditMatch,
   AuditMatchResult
 } from '@remix/remix-ai-core/audit-taxonomy'
@@ -35,7 +40,7 @@ export interface RemixUiChecklistExplorerModalProps {
 }
 
 /** Human label for a selectable path: `Main::Sub` reads as just `Sub`. */
-const categoryLabel = (path: string): string => (path.includes('::') ? path.split('::')[1] : path)
+const categoryLabel = checklistLabel
 
 /**
  * Dropdown label for a candidate: the basename, widened with its parent folder
@@ -134,7 +139,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
   const auditScopeLabels = auditScopePaths.map(categoryLabel)
 
   const fetchChecklistData = async (): Promise<ChecklistData[]> => {
-    const response = await fetch('https://raw.githubusercontent.com/Cyfrin/audit-checklist/main/checklist.json')
+    const response = await fetch(AUDIT_CHECKLIST_URL)
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}: ${response.statusText}`)
     }
@@ -439,97 +444,12 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
     })
   }
 
-  // Helper function to recursively generate markdown with nested categories
-  const generateNestedMarkdown = (data: (ChecklistItem | ChecklistCategory)[], basePath: string = '', level: number = 4): string => {
-    let markdown = ''
-    let itemIndex = 1
-
-    for (const item of data) {
-      if (isChecklistItem(item)) {
-        // It's a checklist item
-        const headerLevel = '#'.repeat(level)
-        markdown += `${headerLevel} ${itemIndex}. ${item.question}\n\n`
-        markdown += `**Category Path:** ${basePath}\n\n`
-        markdown += `**Description:** ${item.description}\n\n`
-
-        if (item.remediation) {
-          markdown += `**Remediation:** ${item.remediation}\n\n`
-        }
-
-        if (item.references && item.references.length > 0) {
-          markdown += `**References:**\n`
-          item.references.forEach(ref => {
-            markdown += `- [${ref}](${ref})\n`
-          })
-          markdown += `\n`
-        }
-
-        markdown += `- [ ] **Status:** Not Checked\n`
-        markdown += `- [ ] **Finding:** N/A\n`
-        markdown += `- [ ] **Notes:** \n\n`
-        markdown += `---\n\n`
-        itemIndex++
-      } else {
-        // It's a nested category
-        const headerLevel = '#'.repeat(level)
-        const newPath = basePath ? `${basePath} → ${item.category}` : item.category
-
-        markdown += `${headerLevel} ${item.category}\n\n`
-        if (item.description) {
-          markdown += `${item.description}\n\n`
-        }
-
-        // Recursively process nested data
-        markdown += generateNestedMarkdown(item.data, newPath, level + 1)
-      }
-    }
-
-    return markdown
-  }
-
-  /**
-   * One markdown document for a single selected category path. Each checklist is
-   * saved on its own now, so the whole-selection document is gone — but the
-   * per-item body below is byte-for-byte what it always was, because the auditor
-   * subagent reads these files and keys off that shape.
-   */
-  const generateCategoryMarkdown = (categoryPath: string): string => {
-    const [mainName, subName] = categoryPath.includes('::') ? categoryPath.split('::') : [categoryPath, '']
-    const mainCategory = checklistData.find(c => c.category === mainName)
-    if (!mainCategory) return ''
-
-    const title = subName ? `${mainName} → ${subName}` : mainName
-    let markdown = `# Audit Checklist — ${title}\n\n`
-    if (contractName) markdown += `Contract: ${contractName} (${matchTarget})\n\n`
-    markdown += `Generated on: ${new Date().toISOString().split('T')[0]}\n\n`
-
-    if (!subName) {
-      if (mainCategory.description) markdown += `${mainCategory.description}\n\n`
-      markdown += generateNestedMarkdown(mainCategory.data, mainName)
-      return markdown
-    }
-
-    const subCategory = mainCategory.data.find(
-      item => !isChecklistItem(item) && (item as ChecklistCategory).category === subName
-    ) as ChecklistCategory | undefined
-    if (!subCategory) return ''
-
-    if (subCategory.description) markdown += `${subCategory.description}\n\n`
-    markdown += generateNestedMarkdown(subCategory.data, `${mainName} → ${subName}`)
-    return markdown
-  }
+  /** One checklist file's markdown; the auditor agents key off this exact shape. */
+  const generateCategoryMarkdown = (categoryPath: string): string =>
+    renderChecklistMarkdown(checklistData, categoryPath, { contractName, file: matchTarget })
 
   /** Items in one selected category — drives the confirm step and the chat summary. */
-  const countItemsForCategory = (categoryPath: string): number => {
-    const [mainName, subName] = categoryPath.includes('::') ? categoryPath.split('::') : [categoryPath, '']
-    const mainCategory = checklistData.find(c => c.category === mainName)
-    if (!mainCategory) return 0
-    if (!subName) return countTotalItems(mainCategory.data)
-    const subCategory = mainCategory.data.find(
-      item => !isChecklistItem(item) && (item as ChecklistCategory).category === subName
-    ) as ChecklistCategory | undefined
-    return subCategory ? countTotalItems(subCategory.data) : 0
-  }
+  const countItemsForCategory = (categoryPath: string): number => countChecklistItems(checklistData, categoryPath)
 
   /**
    * Frontier models worth offering, or [] when there is nothing to ask about.
@@ -619,11 +539,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
     setWizardStep('confirm')
   }
 
-  const newRunId = (): string => {
-    const now = new Date()
-    const pad = (n: number) => String(n).padStart(2, '0')
-    return `run-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
-  }
+  const newRunId = (): string => newAuditRunId()
 
   const auditInstruction = (checklistLabels: string, runId: string, resume = false): string =>
     `Use the Comprehensive_Auditor subagent to ${resume ? 'continue the interrupted audit of' : 'audit'} this contract, passing it these values verbatim:\n`
@@ -954,7 +870,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
   const isProcessing = saving || switchingModel
 
   return (
-    <section data-id="checklist-explorer-modal-react" className="checklist-explorer-modal-background" style={{ zIndex: 8888 }}>
+    <section data-id="checklist-explorer-modal-react" className="checklist-explorer-modal-background" role="dialog" aria-modal="true" aria-label="Audit checklists" style={{ zIndex: 8888 }}>
       <div ref={containerRef} className="checklist-explorer-modal-container border bg-dark p-2">
 
         {/* Header */}

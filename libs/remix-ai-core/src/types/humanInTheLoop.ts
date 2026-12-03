@@ -137,6 +137,9 @@ const SAFE_TOOLS = new Set([
   // --- Tutorials (read-only) ---
   'tutorials_list', 'start_tutorial',
 
+  // --- Catalogues behind the template and audit-checklist dialogs (read-only) ---
+  'list_workspace_templates', 'list_audit_checklists',
+
   // --- AMP (read-only queries) ---
   'amp_query', 'amp_dataset_manifest',
 
@@ -192,6 +195,10 @@ const TOOL_METADATA: Record<string, { category: ToolCategory; risk: ToolRisk }> 
   // Changes a setting the user chose and can change what their usage costs, so
   // the approval modal is the confirmation step on the agent-driven path.
   switch_model:     { category: 'other', risk: 'medium' },
+  // A new workspace never touches existing files; it only switches to it.
+  create_workspace: { category: 'other', risk: 'low' },
+  // Writes generated checklists under audits/<Contract>/ only.
+  save_audit_checklists: { category: 'file_write', risk: 'low' },
 }
 
 /**

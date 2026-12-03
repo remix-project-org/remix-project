@@ -1,4 +1,4 @@
-import { remixAILogger, shouldRequireApproval, isConsentTool, getToolMetadata, type ToolApprovalRequest, REMIX_BRIDGE_PLAYBOOK, REMIX_BRIDGE_KNOWHOW_VERSION, listRemixBridgePrompts, getRemixBridgePrompt, REMIX_BRIDGE_PROMPTS, mapRemixAgentRequest } from '@remix/remix-ai-core'
+import { remixAILogger, shouldRequireApproval, isConsentTool, getToolMetadata, screenshotConsent, screenshotBuffer, SCREENSHOT_MARKER_RE, SCREEN_CAPTURE_SETTING, type ToolApprovalRequest, REMIX_BRIDGE_PLAYBOOK, REMIX_BRIDGE_KNOWHOW_VERSION, listRemixBridgePrompts, getRemixBridgePrompt, REMIX_BRIDGE_PROMPTS, mapRemixAgentRequest } from '@remix/remix-ai-core'
 import type { RemixMCPServer } from '@remix/remix-ai-core'
 import { describeToolCall, activityTarget, followsFile, TX_TOOLS, type ClaudeActivityItem, type ClaudeActivityState, type ClaudeActivityTarget, type ClaudeInboxItem, type ClaudeSessionSummary } from './claudeActivity'
 
@@ -219,6 +219,24 @@ function capResult(result: any, tool: string) {
   const hint = tool === 'file_read' ? 'Use grep_file or read_file_chunk to read the rest.' : 'Narrow the request (smaller range, filter or path) to see the rest.'
   capped.push({ type: 'text', text: `\n[Remix truncated this result: ${total} characters, showing the first ${MAX_RESULT_CHARS}. ${hint}]` })
   return { ...result, content: capped }
+}
+
+/**
+ * The in-app agent swaps `[remix-screenshot:id]` markers for the picture in its next model call.
+ * Claude has no such middleware, so the bridge attaches the image to the tool result itself.
+ */
+function attachScreenshots(result: any) {
+  const content = result?.content
+  if (!Array.isArray(content)) return result
+  const images: any[] = []
+  for (const c of content) {
+    if (c?.type !== 'text' || typeof c.text !== 'string') continue
+    for (const m of c.text.matchAll(SCREENSHOT_MARKER_RE)) {
+      const match = /^data:([^;]+);base64,(.*)$/s.exec(screenshotBuffer.get(m[1])?.dataUrl || '')
+      if (match) images.push({ type: 'image', mimeType: match[1], data: match[2] })
+    }
+  }
+  return images.length ? { ...result, content: [...content, ...images]} : result
 }
 
 const errText = (e: any) => typeof e === 'string' ? e : e?.message || e?.error || JSON.stringify(e)
@@ -770,6 +788,17 @@ export class ClaudeBridgeManager {
     })
   }
 
+  /**
+   * Screen capture is a privacy question, so auto mode cannot answer it: it needs the saved
+   * "always" setting, or a per-call approval card (approval mode "always", already shown by now).
+   */
+  private async screenCaptureConsent(): Promise<'granted' | 'never' | 'missing'> {
+    const policy = await this.deps.plugin.call('settings' as any, 'get' as any, `settings/${SCREEN_CAPTURE_SETTING}`).catch(() => 'ask')
+    if (policy === 'never') return 'never'
+    if (policy === 'always' || this.approvalMode !== 'auto') return 'granted'
+    return 'missing'
+  }
+
   private surfaceApproval(request: ToolApprovalRequest) {
     request.origin = 'claude-bridge'
     this.deps.plugin.emit('onToolApprovalRequired', request)
@@ -853,10 +882,24 @@ export class ClaudeBridgeManager {
         } else if (BRIDGE_TOOL_NAMES.has(action) || BRIDGE_OVERRIDE_TOOLS.has(action)) {
           result = await this.runBridgeTool(action, callArgs)
         } else {
-          const res: any = await server.handleMessage({ id, method: 'tools/call', params: { name: action, arguments: callArgs, sessionId: 'claude-bridge', requestsPerMinute: BRIDGE_RATE_LIMIT_PER_MIN, approvedByCaller: true } } as any)
-          result = res?.error ? fail(res.error.message) : res?.result
+          const consent = isConsentTool(action) ? await this.screenCaptureConsent() : 'granted'
+          if (consent !== 'granted') {
+            result = fail(consent === 'never'
+              ? 'The user turned screen capture off for AI in Remix. Use inspect_ui or get_ui_state to read the interface instead.'
+              : 'Screen capture needs the user\'s consent and they have not allowed it for Claude. Use inspect_ui or get_ui_state to read the interface instead; if a picture is really needed, ask the user to set "Approve every change" in the Remix AI panel or to allow screen capture always.')
+          } else {
+            // The handler only captures with consent on record; hold it for exactly this call.
+            if (isConsentTool(action)) screenshotConsent.setAllowed(true)
+            try {
+              const res: any = await server.handleMessage({ id, method: 'tools/call', params: { name: action, arguments: callArgs, sessionId: 'claude-bridge', requestsPerMinute: BRIDGE_RATE_LIMIT_PER_MIN, approvedByCaller: true } } as any)
+              result = res?.error ? fail(res.error.message) : res?.result
+            } finally {
+              if (isConsentTool(action)) screenshotConsent.setAllowed(false)
+            }
+          }
         }
         if (!UNCAPPED_TOOLS.has(action)) result = capResult(result, action)
+        if (isConsentTool(action)) result = attachScreenshots(result)
         if (action !== 'remix_inbox') result = this.attachInbox(result)
       } catch (e) {
         this.endActivity(item, 'error', (e as any)?.message)

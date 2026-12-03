@@ -405,7 +405,7 @@ export function RemixUiSkillsExplorerModal(props: RemixUiSkillsExplorerModalProp
   const isProcessing = downloading || uploading
 
   return (
-    <section data-id="skills-explorer-modal-react" className="skills-explorer-modal-background" style={{ zIndex: 8888 }}>
+    <section data-id="skills-explorer-modal-react" className="skills-explorer-modal-background" role="dialog" aria-modal="true" aria-label="Skills" style={{ zIndex: 8888 }}>
       <div ref={containerRef} className="skills-explorer-modal-container border bg-dark p-2">
 
         {/* Header */}

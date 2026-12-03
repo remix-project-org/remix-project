@@ -445,6 +445,7 @@ export const populateWorkspace = async (
         const fileExists = await plugin.call('fileManager', 'exists', file)
         if (fileExists) {
           await plugin.call('notification', 'toast', 'File already exists in workspace. Nothing to do here!')
+          cb && cb(null)
           return
         }
       }
