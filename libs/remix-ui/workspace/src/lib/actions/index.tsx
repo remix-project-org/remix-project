@@ -776,8 +776,8 @@ export const handleClickFile = async (path: string, type: 'file' | 'folder' ) =>
     plugin.call('tabs' as any, 'focus', 'doc-viewer')
   } else {
     await plugin.fileManager.open(path)
-    dispatch(focusElement([{ key: path, type }]))
   }
+  dispatch(focusElement([{ key: path, type }]))
 }
 
 export const handleExpandPath = (paths: string[]) => {
