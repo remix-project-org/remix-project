@@ -466,6 +466,7 @@ export default function ModelSelectorMenu(props: ModelSelectorMenuProps) {
           const open = isOpen(group.provider)
           const ownsSelection = group.provider === selectedProvider
           const keyState = groupKeyState(group.models, keyPresence)
+          const offerKey = keyState === 'needs-key' || (group.provider === 'openrouter' && !keyState)
           return (
             <div key={group.provider} className="rai-mm-group" data-id={`ai-provider-group-${group.provider}`}>
               <button
@@ -493,12 +494,12 @@ export default function ModelSelectorMenu(props: ModelSelectorMenuProps) {
                     <i className="fa-solid fa-key"></i>Your API key
                   </span>
                 )}
-                {keyState === 'needs-key' && (
+                {offerKey && (
                   <span
                     role="button"
                     className="rai-mm-key-link"
                     data-id={`ai-provider-key-${group.provider}`}
-                    data-key-state={keyState}
+                    data-key-state={keyState ?? 'optional-key'}
                     title={`Add your ${label} API key`}
                     onClick={(e) => {
                       // The note sits inside the header: don't also toggle it.
