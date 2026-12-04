@@ -1,6 +1,6 @@
 {
   "name": "remix",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Drive your live Remix IDE (Solidity, Ethereum) with your own Claude: Remix tools, sub-agents for audit, gas, deploy and debugging, and /remix commands.",
   "author": {
     "name": "Remix Project",
