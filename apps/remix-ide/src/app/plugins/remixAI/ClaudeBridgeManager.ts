@@ -300,6 +300,8 @@ export class ClaudeBridgeManager {
   private error: string | null = null
   private lastActivity: ClaudeBridgeStatus['lastActivity'] = null
   private toolCalls = 0
+  /** Blockchain data lookups the gateway answers itself, keyed by its call id (start → end). */
+  private serviceCalls = new Map<string, ClaudeActivityItem>()
   private reconnectTimer: any = null
   private backoff = 1000
   private activeChat: { chatId: string; text: string; startedAt: number } | null = null
@@ -667,6 +669,9 @@ export class ClaudeBridgeManager {
       this.send({ type: 'rpc_result', id: msg.id, response })
       break
     }
+    case 'service_call':
+      this.handleServiceCall(msg)
+      break
     case 'progress':
       if (this.activeChat && msg.chatId === this.activeChat.chatId && msg.text) {
         this.deps.plugin.emit('onToolCall', { toolName: 'claude_code', toolUIString: String(msg.text).slice(0, 140), status: 'start' })
@@ -919,6 +924,25 @@ export class ClaudeBridgeManager {
   }
 
   // --------------------------------------------------------------- activity
+
+  /** Etherscan, The Graph, … lookups run on the Remix gateway, which reports them here so the timeline is complete. */
+  private handleServiceCall(msg: any) {
+    const id = String(msg.id || '')
+    const tool = String(msg.tool || '')
+    if (!id || !tool) return
+    if (msg.phase === 'start') {
+      if (this.serviceCalls.size > 50) this.serviceCalls.clear()
+      this.serviceCalls.set(id, this.startActivity(tool, msg.args || {}, clientLabel(msg.client)))
+      return
+    }
+    const item = this.serviceCalls.get(id)
+    if (!item) return
+    this.serviceCalls.delete(id)
+    this.endActivity(item, msg.ok ? 'ok' : 'error', msg.ok ? undefined : String(msg.error || ''))
+    this.toolCalls++
+    this.lastActivity = { tool, at: Date.now(), ok: !!msg.ok }
+    this.changed()
+  }
 
   private isWorking(): boolean {
     return this.activity.some(a => a.status === 'running') || Date.now() - this.lastCallAt < WORKING_WINDOW_MS

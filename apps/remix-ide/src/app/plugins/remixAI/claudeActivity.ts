@@ -124,8 +124,41 @@ export function describeToolCall(tool: string, args: any = {}): { label: string;
   case 'git_push': return { label: 'Pushing to the remote', detail: a.branch }
   case 'git_pull': return { label: 'Pulling from the remote', detail: a.branch }
   case 'run_unit_tests': return { label: 'Running unit tests', detail: a.path }
-  default: return { label: tool.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase()) }
+  default: {
+    const svc = describeServiceCall(tool, a)
+    if (svc) return svc
+    return { label: tool.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase()) }
   }
+  }
+}
+
+const SERVICE_LABELS: Record<string, string> = { etherscan: 'Etherscan', thegraph: 'The Graph', sourcify: 'Sourcify', alchemy: 'Alchemy' }
+const SERVICE_TOOL_LABELS: Record<string, string> = {
+  etherscan_contract_getabi: 'Fetching a contract ABI from Etherscan',
+  etherscan_account_balance: 'Checking a balance on Etherscan',
+  etherscan_account_txlist: 'Reading transaction history on Etherscan',
+  etherscan_account_tokentx: 'Reading token transfers on Etherscan',
+  etherscan_contract_getcontractcreation: 'Looking up who deployed a contract',
+  etherscan_gastracker_gasoracle: 'Checking gas prices',
+  etherscan_token_tokeninfo: 'Looking up token info on Etherscan',
+  etherscan_proxy_eth_getTransactionReceipt: 'Reading a transaction receipt',
+  thegraph_token_balances: 'Reading token balances from The Graph',
+  thegraph_subgraph_query: 'Querying a subgraph',
+  thegraph_dex_pools: 'Looking up DEX pools',
+  sourcify_get_contract: 'Looking up a contract on Sourcify',
+  sourcify_verify_contract: 'Verifying a contract on Sourcify',
+  sourcify_check_job_status: 'Checking the verification status',
+  alchemy_fetchTokenPriceBySymbol: 'Checking token prices'
+}
+
+/** Blockchain data lookups that the Remix gateway answers for Claude (Etherscan, The Graph, …). */
+function describeServiceCall(tool: string, a: any): { label: string; detail?: string } | undefined {
+  const svc = SERVICE_LABELS[tool.split('_')[0]]
+  if (!svc) return undefined
+  const subject = a.address || a.contractaddress || a.contractaddresses || a.txhash || (Array.isArray(a.symbols) ? a.symbols.join(', ') : a.symbols)
+  const chain = a.chainid || a.chainId || a.chain || a.network
+  const detail = [short(String(subject || ''), 46), chain && String(chain) !== '1' && chain !== 'mainnet' ? `chain ${chain}` : ''].filter(Boolean).join(' · ') || undefined
+  return { label: SERVICE_TOOL_LABELS[tool] || `Looking up on ${svc}`, detail: SERVICE_TOOL_LABELS[tool] ? detail : [tool, detail].filter(Boolean).join(' · ') }
 }
 
 const PANEL_OF: Record<string, string> = {
