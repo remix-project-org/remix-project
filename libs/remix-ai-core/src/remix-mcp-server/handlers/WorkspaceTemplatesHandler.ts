@@ -41,7 +41,7 @@ const CREATE_TIMEOUT_MS = 60_000
 const ADD_CONFIRM_TIMEOUT_MS = 15_000
 const MAX_LISTED_FILES = 40
 /** Internal folders that would only crowd the file list (.github and friends stay visible). */
-const HIDDEN_DIRS = new Set(['.git', '.deps', '.states', '.remix', 'node_modules', 'artifacts'])
+export const HIDDEN_DIRS = new Set(['.git', '.deps', '.states', '.remix', 'node_modules', 'artifacts'])
 
 /** One entry per template value; variants that only differ in options are merged. */
 export function flattenTemplates(groups: TemplateGroup[]): WorkspaceTemplateEntry[] {
@@ -104,7 +104,7 @@ export function normalizeTemplateOptions(entry: WorkspaceTemplateEntry, options:
   return { opts: Object.keys(opts).length ? opts : null }
 }
 
-async function listFiles(plugin: Plugin): Promise<string[]> {
+export async function listFiles(plugin: Plugin): Promise<string[]> {
   const files: string[] = []
   const walk = async (dir: string) => {
     if (files.length >= MAX_LISTED_FILES) return

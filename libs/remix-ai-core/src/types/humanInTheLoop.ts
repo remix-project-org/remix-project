@@ -140,6 +140,9 @@ const SAFE_TOOLS = new Set([
   // --- Catalogues behind the template and audit-checklist dialogs (read-only) ---
   'list_workspace_templates', 'list_audit_checklists',
 
+  // --- Workspace list/search and git status (read-only) ---
+  'list_workspaces', 'search_workspace', 'git_status',
+
   // --- AMP (read-only queries) ---
   'amp_query', 'amp_dataset_manifest',
 
@@ -199,6 +202,17 @@ const TOOL_METADATA: Record<string, { category: ToolCategory; risk: ToolRisk }> 
   create_workspace: { category: 'other', risk: 'low' },
   // Writes generated checklists under audits/<Contract>/ only.
   save_audit_checklists: { category: 'file_write', risk: 'low' },
+  // Only changes which workspace is open; no files change.
+  switch_workspace: { category: 'other', risk: 'low' },
+  // Local git operations; nothing leaves the browser. Checkout refuses on a dirty tree.
+  git_init:         { category: 'other', risk: 'low' },
+  git_commit:       { category: 'other', risk: 'low' },
+  git_checkout:     { category: 'other', risk: 'low' },
+  // Talk to the remote: pull rewrites workspace files, push publishes the user's code.
+  git_pull:         { category: 'file_write', risk: 'medium' },
+  git_push:         { category: 'other', risk: 'medium' },
+  // Runs in the Remix VM; only writes the remix-tests helper libraries.
+  run_unit_tests:   { category: 'other', risk: 'low' },
 }
 
 /**

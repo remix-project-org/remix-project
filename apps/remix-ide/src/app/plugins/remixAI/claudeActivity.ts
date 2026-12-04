@@ -114,6 +114,16 @@ export function describeToolCall(tool: string, args: any = {}): { label: string;
     const n = Array.isArray(a.categories) ? a.categories.length : 0
     return { label: n ? `Saving ${n} audit checklist${n === 1 ? '' : 's'}` : 'Saving audit checklists', detail: file }
   }
+  case 'list_workspaces': return { label: 'Listing workspaces' }
+  case 'switch_workspace': return { label: `Switching to workspace ${a.name || ''}`.trim() }
+  case 'search_workspace': return { label: 'Searching the workspace', detail: short(a.query, 50) }
+  case 'git_status': return { label: 'Checking git status' }
+  case 'git_init': return { label: 'Initializing a git repository' }
+  case 'git_commit': return { label: 'Committing changes', detail: short((a.message || '').split('\n')[0], 60) }
+  case 'git_checkout': return { label: a.create ? `Creating branch ${a.branch || ''}`.trim() : `Switching to branch ${a.branch || ''}`.trim() }
+  case 'git_push': return { label: 'Pushing to the remote', detail: a.branch }
+  case 'git_pull': return { label: 'Pulling from the remote', detail: a.branch }
+  case 'run_unit_tests': return { label: 'Running unit tests', detail: a.path }
   default: return { label: tool.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase()) }
   }
 }
@@ -123,7 +133,8 @@ const PANEL_OF: Record<string, string> = {
   deploy_contract: 'udapp', call_contract: 'udapp', send_transaction: 'udapp', simulate_transaction: 'udapp',
   set_execution_environment: 'udapp', get_deployed_contracts: 'udapp', get_user_accounts: 'udapp', set_selected_account: 'udapp',
   start_debug_session: 'debugger',
-  create_workspace: 'filePanel',
+  create_workspace: 'filePanel', switch_workspace: 'filePanel',
+  git_init: 'dgit', git_commit: 'dgit', git_checkout: 'dgit', git_push: 'dgit', git_pull: 'dgit',
   generate_dapp: 'quick-dapp-v2', generate_graph_dapp: 'quick-dapp-v2', generate_zk_dapp: 'quick-dapp-v2', generate_noir_zk_dapp: 'quick-dapp-v2', update_dapp: 'quick-dapp-v2'
 }
 /** Steps whose file is worth showing in the editor; reads are too frequent to follow. */

@@ -110,13 +110,20 @@ export default class TestTab extends ViewPlugin {
     Test is not associated with the UI
   */
   async testFromSource (content, path = 'browser/unit_test.sol') {
-    const web3 = await this.call('blockchain', 'web3VM')
+    // Right after a workspace switch the Remix VM is being rebuilt and has no provider yet.
+    let web3 = await this.call('blockchain', 'web3VM')
+    for (let waited = 0; !web3 && waited < 15000; waited += 250) {
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      web3 = await this.call('blockchain', 'web3VM')
+    }
+    if (!web3) throw new Error('The Remix VM is not ready yet; try again in a moment.')
     await this.testRunner.init(web3)
     await this.createTestLibs()
     const runningTest = {}
     runningTest[path] = { content }
-    const { currentVersion, evmVersion, optimize, runs } = await this.compileTab.getCurrentCompilerConfig()
-    const currentCompilerUrl = urlFromVersion(currentVersion)
+    // While the compiler is still loading, currentVersion is the URL being loaded (isUrl), not a version.
+    const { currentVersion, evmVersion, optimize, runs, isUrl } = await this.compileTab.getCurrentCompilerConfig()
+    const currentCompilerUrl = isUrl ? currentVersion : urlFromVersion(currentVersion)
     const compilerConfig = {
       currentCompilerUrl,
       evmVersion,
@@ -124,11 +131,13 @@ export default class TestTab extends ViewPlugin {
       usingWorker: canUseWorker(currentVersion),
       runs
     }
+    // Per-test outcomes, so callers (e.g. the AI's run_unit_tests) can say which tests failed and why.
+    const tests = []
     return new Promise((resolve, reject) => {
 
-      this.testRunner.runTestSources(runningTest, compilerConfig, () => { /* Do nothing. */ }, () => { /* Do nothing. */ }, null, (error, result) => {
+      this.testRunner.runTestSources(runningTest, compilerConfig, (result) => { if (result) tests.push(result) }, () => { /* Do nothing. */ }, null, (error, result) => {
         if (error) return reject(error)
-        resolve(result)
+        resolve({ ...result, tests })
       }, (url, cb) => {
         return this.contentImport.resolveAndSave(url).then((result) => cb(null, result)).catch((error) => cb(error.message))
       }, {})

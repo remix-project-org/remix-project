@@ -12,6 +12,8 @@ export class RemixEngine extends Engine {
     if (name === 'LearnEth') return { queueTimeout: 60000 }
     if (name === 'dgitApi') return { queueTimeout: 60000 * 4 }
     if (name === 'slither') return { queueTimeout: 60000 * 4 } // Requires when a solc version is installed
+    // A test run compiles (possibly downloading solc and imports) and then executes every test.
+    if (name === 'solidityUnitTesting') return { queueTimeout: 60000 * 4 }
     if (name === 'hardhat') return { queueTimeout: 60000 * 4 }
     if (name === 'truffle') return { queueTimeout: 60000 * 4 }
     if (name === 'localPlugin') return { queueTimeout: 60000 * 4 }

@@ -61,6 +61,36 @@ export const utilityToolStrings: ToolUIStringRegistry = {
     return n ? `Saving ${n} audit checklist${n === 1 ? '' : 's'}...` : 'Saving audit checklists...'
   },
 
+  list_workspaces: () =>
+    'Listing workspaces...',
+
+  switch_workspace: (args: any) =>
+    `Switching to workspace ${args?.name || ''}...`,
+
+  search_workspace: (args: any) =>
+    `Searching the workspace for "${args?.query || ''}"...`,
+
+  git_status: () =>
+    'Checking git status...',
+
+  git_init: () =>
+    'Initializing git repository...',
+
+  git_commit: (args: any) =>
+    `Committing: ${(args?.message || '').split('\n')[0]}...`,
+
+  git_checkout: (args: any) =>
+    args?.create ? `Creating branch ${args?.branch || ''}...` : `Switching to branch ${args?.branch || ''}...`,
+
+  git_push: (args: any) =>
+    `Pushing${args?.branch ? ` ${args.branch}` : ''} to ${args?.remote || 'remote'}...`,
+
+  git_pull: (args: any) =>
+    `Pulling${args?.branch ? ` ${args.branch}` : ''} from ${args?.remote || 'remote'}...`,
+
+  run_unit_tests: (args: any) =>
+    `Running unit tests in ${args?.path || 'tests'}...`,
+
   tutorials: (args) =>
     args.tutorial ? `Starting tutorial ${args.tutorial}` : 'Starting tutorial...',
 
