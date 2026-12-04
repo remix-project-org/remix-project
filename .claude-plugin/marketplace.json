@@ -5,7 +5,7 @@
     "url": "https://remix-project.org"
   },
   "description": "Remix IDE plugins for Claude Code: use your own Claude plan to build, audit and deploy smart contracts in Remix.",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "plugins": [
     {
       "name": "remix",

@@ -1,6 +1,6 @@
 {
   "name": "@remix-project/claude-bridge",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Drive your Remix IDE browser tab from your own Claude Code (or any MCP client) using your own AI plan.",
   "type": "module",
   "bin": {
