@@ -93,8 +93,9 @@ export class TxRunnerWeb3 {
         }
       } catch (e) {
         if (!e.message) e.message = ''
-        if (e.error) {
-          e.message = e.message + ' ' + e.error
+        const errorText = getErrorText(e.error)
+        if (errorText && !e.message.includes(errorText)) {
+          e.message = e.message + ' ' + errorText
         }
         console.log(`Send transaction failed: ${e.message} . if you use an injected provider, please check it is properly unlocked. `)
         // in case the receipt is available, we consider that only the execution failed but the transaction went through.
@@ -205,7 +206,7 @@ export class TxRunnerWeb3 {
       return await this.confirmTransaction(tx, network, tx['gasLimit'], args.determineGasPrice)
     } catch (err) {
       console.error(err)
-      if (err && err.error && err.error.indexOf('Invalid JSON RPC response') !== -1) {
+      if (err && getErrorText(err.error).indexOf('Invalid JSON RPC response') !== -1) {
         // // @todo(#378) this should be removed when https://github.com/WalletConnect/walletconnect-monorepo/issues/334 is fixed
         // Should log in terminal
         throw new Error('Gas estimation failed because of an unknown internal error. This may indicated that the transaction will fail.')
@@ -237,8 +238,9 @@ export class TxRunnerWeb3 {
           if (err && err.message) {
             msg += '\n' + err.message
           }
-          if (err && err.error) {
-            msg += '\n' + err.error
+          const errorText = getErrorText(err && err.error)
+          if (errorText && !msg.includes(errorText)) {
+            msg += '\n' + errorText
           }
 
           if (msg.includes('invalid opcode')) msg += '\nThe EVM version used by the selected environment is not compatible with the compiler EVM version.'
@@ -484,6 +486,16 @@ async function tryTillTxAvailable (txhash: string, provider: BrowserProvider, op
 
   await pause()
   return await tryTillTxAvailable(txhash, provider, { api, startTime, promptShown: options?.promptShown })
+}
+
+// `error` is a string with older providers, but ethers v6 puts the raw RPC error object there,
+// e.g. { code: 5000, message: 'Request expired' } from WalletConnect.
+function getErrorText (error): string {
+  if (!error) return ''
+  if (typeof error === 'string') return error
+  if (typeof error.message === 'string') return error.message
+  if (error.error && typeof error.error.message === 'string') return error.error.message
+  return ''
 }
 
 async function pause () { return new Promise((resolve, reject) => { setTimeout(resolve, 500) }) }
