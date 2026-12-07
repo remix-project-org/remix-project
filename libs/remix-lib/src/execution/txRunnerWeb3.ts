@@ -3,7 +3,7 @@ import { EventManager } from '../eventManager'
 import type { Transaction as InternalTransaction, TxResult } from '../index'
 import { BrowserProvider, getAddress, parseUnits, formatUnits, TransactionReceipt, TransactionResponse } from 'ethers'
 import { normalizeHexAddress } from '../helpers/uiHelper'
-import { aaSupportedNetworks, aaLocalStorageKey, getPimlicoBundlerURL, aaDeterminiticProxyAddress } from '../helpers/aaConstants'
+import { aaSupportedNetworks, aaLocalStorageKey, getPimlicoBundlerURL, getPimlicoFetchOptions, aaDeterminiticProxyAddress } from '../helpers/aaConstants'
 import { randomBytes } from 'crypto'
 import "viem/window"
 import { custom, http, createWalletClient, createPublicClient, encodePacked, getContractAddress, toHex } from "viem"
@@ -348,7 +348,7 @@ export class TxRunnerWeb3 {
     })
 
     const paymasterClient = createPimlicoClient({
-      transport: http(BUNDLER_URL),
+      transport: http(BUNDLER_URL, { fetchOptions: getPimlicoFetchOptions() }),
       entryPoint: {
         address: entryPoint07Address,
         version: "0.7",
@@ -358,7 +358,7 @@ export class TxRunnerWeb3 {
       account: safeAccount,
       chain,
       paymaster: paymasterClient,
-      bundlerTransport: http(BUNDLER_URL),
+      bundlerTransport: http(BUNDLER_URL, { fetchOptions: getPimlicoFetchOptions() }),
       userOperation: {
         estimateFeesPerGas: async () => (await paymasterClient.getUserOperationGasPrice()).fast,
       }

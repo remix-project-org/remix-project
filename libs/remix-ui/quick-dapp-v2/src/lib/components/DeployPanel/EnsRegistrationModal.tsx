@@ -36,6 +36,7 @@ const EnsRegistrationModal: React.FC<EnsRegistrationModalProps> = ({
 
     try {
       let ownerAddress: string;
+      let provider: any;
 
       try {
         const currentEnv = await (plugin as any).call('blockchain', 'getProviderObject')
@@ -47,6 +48,7 @@ const EnsRegistrationModal: React.FC<EnsRegistrationModalProps> = ({
         }
 
         ownerAddress = account;
+        provider = currentEnv.provider;
       } catch (e: any) {
         setError(parseEnsRegistrationError(e));
         return;
@@ -56,7 +58,7 @@ const EnsRegistrationModal: React.FC<EnsRegistrationModalProps> = ({
         ? localStorage.getItem('remix_access_token')
         : null;
 
-      const response = await fetch(`${getEnsEndpoint('ensService')}/register`, {
+      const register = (proof?: { signature: string; expiry: number }) => fetch(`${getEnsEndpoint('ensService')}/register`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -67,10 +69,18 @@ const EnsRegistrationModal: React.FC<EnsRegistrationModalProps> = ({
           parentName: domain.split('.').slice(1).join('.').toLowerCase(),
           owner: ownerAddress,
           contentHash,
+          ...proof,
         }),
       });
 
-      const data = await response.json();
+      let response = await register();
+      let data = await response.json();
+      // Updating an existing name: the server asks the current owner to sign its exact message
+      if (response.status === 403 && data.code === 'owner_signature_required') {
+        const signature = await provider.request({ method: 'personal_sign', params: [data.message, ownerAddress]});
+        response = await register({ signature, expiry: data.expiry });
+        data = await response.json();
+      }
       if (!response.ok) {
         throw { message: data.error, details: data.details };
       }
