@@ -91,6 +91,20 @@ export const listenOnPluginEvents = (filePanelPlugin) => {
     }
     dispatch(focusElement([{ key: file, type: 'file' }]))
   })
+
+  plugin.on('tabs', 'switchApp', async (name: string) => {
+    if (name !== 'doc-viewer') return
+    try {
+      const file = await plugin.call('doc-viewer', 'getCurrentDoc')
+      if (file) dispatch(focusElement([{ key: file, type: 'file' }]))
+    } catch (e) {
+      console.warn('doc-viewer: could not get current doc', e)
+    }
+  })
+
+  plugin.on('tabs', 'openFile', (file: string) => {
+    if (file) dispatch(focusElement([{ key: file, type: 'file' }]))
+  })
 }
 
 export const listenOnProviderEvents = (provider) => (reducerDispatch: React.Dispatch<any>) => {
