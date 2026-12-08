@@ -931,6 +931,16 @@ workflows:
     jobs:
       - deploy-build:
           script: "beta"
+  
+  deploy_live:
+    when: << pipeline.parameters.run_deploy_live >>
+    jobs:
+      - deploy-build:
+          name: deploy-live
+          script: "live"
+          filters:
+            branches:
+              only: remix_live
 
   playwright_tests:
     when: << pipeline.parameters.run_playwright_tests >>
