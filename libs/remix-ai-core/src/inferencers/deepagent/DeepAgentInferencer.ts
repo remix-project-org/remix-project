@@ -31,7 +31,7 @@ import { tool, type DynamicStructuredTool } from '@langchain/core/tools'
 import { BaseChatModel } from '@langchain/core/language_models/chat_models'
 import { IndexedDBCheckpointSaver } from '../../storage/IndexedDBCheckpointSaver'
 import type { DeepAgent } from 'deepagents'
-import { RemixDeepAgentMiddleware } from './deepAgentMiddleWare'
+import { RemixDeepAgentMiddleware, modelNeedsCacheBreakpoint } from './deepAgentMiddleWare'
 import { ContextLeakGuardMiddleware } from './contextLeakGuardMiddleware'
 import { DriftMonitorMiddleware } from './driftMonitorMiddleware'
 import { getDriftMode } from '../../helpers/driftActions'
@@ -692,6 +692,32 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
     messages.push(new HumanMessage(prompt))
 
     return await generateStructured(await this.pinnedModel(), schema, messages, { maxRepairs: 1, ...opts })
+  }
+
+  /**
+   * One fresh-context, tool-free call for a harness-driven audit pass.
+   *
+   * `sharedContext` (contract, imports, Slither) is identical across every pass
+   * of a run, so it closes the system prompt behind a cache breakpoint and the
+   * provider bills it once. Pinned model, like structured_inference: audit
+   * verdicts never come from a fallback.
+   */
+  async audit_inference(systemPrompt: string, sharedContext: string, task: string): Promise<string> {
+    if (!this.model) {
+      throw new DeepAgentError(
+        'Model not initialized',
+        DeepAgentErrorType.INITIALIZATION_FAILED
+      )
+    }
+    const model = await this.pinnedModel()
+    const system = new SystemMessage({
+      content: [
+        { type: 'text', text: systemPrompt },
+        { type: 'text', text: sharedContext, ...(modelNeedsCacheBreakpoint(model) ? { cache_control: { type: 'ephemeral' } } : {}) }
+      ] as any
+    })
+    const response = await model.invoke([system, new HumanMessage(task)])
+    return contentToText(response?.content as any)
   }
 
   /**

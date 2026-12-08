@@ -47,7 +47,7 @@ export class RemixAIAssistant extends ViewPlugin {
   event: any
   chatRef: React.RefObject<RemixUiRemixAiAssistantHandle>
   history: ChatMessage[] = []
-  externalMessage: { text: string, timestamp: number } | null = null
+  externalMessage: { text: string, timestamp: number, uiComponent?: any } | null = null
   storageManager: ChatHistoryStorageManager | null = null
   /** Title refinement deferred until the user's own turn has finished. */
   private pendingTitleRefinement: { conversationId: string; prompt: string } | null = null
@@ -633,14 +633,14 @@ export class RemixAIAssistant extends ViewPlugin {
     this.renderComponent()
   }
 
-  handleExternalMessage = (message: string) => {
+  handleExternalMessage = (message: string, uiComponent?: any) => {
     if (!message) return
     if (this.chatRef?.current) {
-      this.chatRef.current.addAssistantMessage(message)
+      this.chatRef.current.addAssistantMessage(message, uiComponent)
       return
     }
     // Not mounted yet — queue it; the component drains this on mount.
-    this.externalMessage = { text: message, timestamp: Date.now() }
+    this.externalMessage = { text: message, timestamp: Date.now(), uiComponent }
     this.renderComponent()
   }
 

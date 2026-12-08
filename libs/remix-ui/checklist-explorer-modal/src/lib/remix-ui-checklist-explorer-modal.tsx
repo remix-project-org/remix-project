@@ -634,14 +634,6 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
     return `run-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
   }
 
-  const auditInstruction = (checklistLabels: string, runId: string, resume = false): string =>
-    `Use the Comprehensive_Auditor subagent to ${resume ? 'continue the interrupted audit of' : 'audit'} this contract, passing it these values verbatim:\n`
-    + `\nCONTRACT: ${contractName}\n`
-    + `\nFILE: ${matchTarget}\n`
-    + `\nCHECKLISTS: ${contractDir}/ (${checklistLabels})\n`
-    + `\nRUN: ${runId}`
-    + (resume ? `\n\nRESUME: yes` : '')
-
   const handleConfirmChecklist = async () => {
     if (!plugin) {
       setError('Plugin not available')
@@ -698,7 +690,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
       // Checklist mode stops here: the files are the deliverable.
       // The audit covers the whole folder, so it is named with the full scope —
       // the checklists just written plus any that were already saved.
-      if (isAuditMode) await startAudit(auditInstruction(auditScopeLabels.join(', '), newRunId()))
+      if (isAuditMode) await startAudit(newRunId())
       else onClose()
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to save checklist'
@@ -805,20 +797,14 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
   }
 
   /**
-   * Close the modal and hand the audit off to the assistant.
-   *
-   * The instruction has to name the contract itself. This dropdown is the only
-   * place that choice is made, and the summary posted next to it is a UI-only
-   * assistant bubble (`addAssistantMessage` just calls `setMessages`) that the
-   * model never sees — so anything not in this string is invisible to the run.
-   * That is why it goes through `chatPipe` (which reaches `sendChat`) rather
-   * than `submitChatInput`, which would send whatever generic text the slash
-   * command happened to leave in the composer.
+   * Close the modal and hand the audit off to the remixAI harness, which runs
+   * one pass per checklist and skips any already reported in `runId` — so the
+   * same call starts a new run or resumes an interrupted one.
    *
    * The compile runs here rather than in either caller so neither audit path
    * can start without it.
    */
-  const startAudit = async (instruction: string, verb = 'Auditing') => {
+  const startAudit = async (runId: string, verb = 'Auditing') => {
     onClose()
 
     // The modal is already gone, so the chat is the only place left to say
@@ -831,30 +817,26 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
 
     await say(`Compiling \`${matchTarget}\` so the audit tools have artifacts to analyse...`)
     const compiled = await compileForAudit(matchTarget)
-
-    let finalInstruction = instruction
     if (!compiled.ok) {
       // A contract that does not compile is still worth a source-level review,
-      // so this reports rather than blocks. The model is told explicitly,
-      // because otherwise it would read an empty Slither result as "no issues".
+      // so this reports rather than blocks; the passes are told Slither did not run.
       await say(`\`${matchTarget}\` did not compile — ${compiled.reason}. Continuing with a source-level audit; Slither and anything else needing artifacts will not be available.`)
-      finalInstruction = `${instruction}\n\nNote: this contract failed to compile (${compiled.reason}). Slither and any other artifact-based tooling will return nothing — do NOT read an empty result as "no issues found". Review the source directly and say plainly in your report which checks could not be run.`
     }
     // The reports name the model that wrote them, so a reader can tell runs apart.
-    try {
-      const modelId = await plugin?.call('remixAI', 'getSelectedModel')
-      if (modelId) finalInstruction = `${finalInstruction}\n\nMODEL: ${modelId}`
-    } catch (e) { /* no selection to report */ }
+    let model: string | undefined
+    try { model = await plugin?.call('remixAI', 'getSelectedModel') || undefined } catch (e) { /* no selection to report */ }
 
-    try {
-      await plugin?.call('remixaiassistant', 'chatPipe', finalInstruction, false, {
-        source: 'checklist-explorer',
-        presetId: 'audit-contract',
-        displayText: `${verb} \`${contractName}\` (${matchTarget}) with ${auditScopeLabels.length} checklist${auditScopeLabels.length === 1 ? '' : 's'} (${auditScopeLabels.join(', ')})...`
-      })
-    } catch (e) {
-      // assistant plugin unavailable — modal is already closed
-    }
+    await say(`${verb} \`${contractName}\` (${matchTarget}) with ${auditScopeLabels.length} checklist${auditScopeLabels.length === 1 ? '' : 's'} (${auditScopeLabels.join(', ')})...`)
+    // Not awaited: a run can take most of an hour and reports its own outcome in the chat.
+    Promise.resolve(plugin?.call('remixAI', 'run_checklist_audit', {
+      contract: contractName,
+      file: matchTarget,
+      checklistDir: contractDir,
+      checklists: auditScopePaths.map(categoryFileToken),
+      run: runId,
+      model,
+      compileError: compiled.ok ? undefined : compiled.reason || 'unknown error'
+    })).catch(e => say(`The audit could not start: ${e instanceof Error ? e.message : String(e)}`))
   }
 
   /**
@@ -887,7 +869,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
       // assistant panel unavailable — still hand off below
     }
 
-    await startAudit(auditInstruction(auditScopeLabels.join(', '), newRunId()))
+    await startAudit(newRunId())
   }
 
   /**
@@ -908,7 +890,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
     } catch (e) {
       // assistant panel unavailable — still hand off below
     }
-    await startAudit(auditInstruction(auditScopeLabels.join(', '), unfinishedRun.run, true), 'Resuming the audit of')
+    await startAudit(unfinishedRun.run, 'Resuming the audit of')
   }
 
   const handleBack = () => {

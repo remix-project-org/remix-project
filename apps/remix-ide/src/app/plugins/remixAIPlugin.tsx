@@ -11,6 +11,9 @@ import { aiErrorFromException, parseAIErrorEnvelope, isInsufficientCreditsError,
 import { runLightSecurityCheck, LIGHT_SECURITY_CHECK_DEFAULT_MODEL, type LightSecurityCheckOutcome, type LightSecurityCheckMode } from '@remix/remix-ai-core';
 import { buildAuditMatchSchema, buildAuditMatchPrompt, filterAuditMatches, parseLooseJson, AUDIT_CATEGORY_MATCH_PROMPT } from '@remix/remix-ai-core';
 import type { AuditMatchRequest, AuditMatchResult } from '@remix/remix-ai-core';
+import { runChecklistAudit, runFolder, reportPath, summaryPath, HARNESS_ACTION_PREFIX, SlitherHandler, mcpResultToString, CHECKLIST_PASS_PROMPT, AUDIT_SUMMARY_PROMPT, AUDIT_AUDIENCE_PROMPT } from '@remix/remix-ai-core';
+import type { ChecklistAuditJob, ChecklistAuditResult } from '@remix/remix-ai-core';
+import { AUDIT_REPORT_AUDIENCES } from '@remix/remix-ai-core/audit-taxonomy';
 import axios from 'axios';
 import { endpointUrls } from "@remix-endpoints-helper"
 import { Registry } from '@remix-project/remix-lib'
@@ -34,7 +37,7 @@ const profile = {
     'clearCaches', 'cancelRequest',
     'getAllowedModels', 'setModelAccess',
     'isUsingOwnApiKey', 'getApiKeyStatus', 'fallbackToProxy',
-    'getRouteStatus', 'audit_category_match', 'getCompletionStatus'
+    'getRouteStatus', 'audit_category_match', 'run_checklist_audit', 'checklistAuditAction', 'getCompletionStatus'
   ],
   events: [
     'modelChanged',
@@ -860,6 +863,129 @@ export class RemixAIPlugin extends Plugin {
         source: 'loose' as const
       }
     })
+  }
+
+  /**
+   * Run a checklist audit from the harness: one fresh-context pass per
+   * checklist, each verified on disk, summary.md last. Progress, per-checklist
+   * retry buttons and the audience picker are posted to the chat. `only`
+   * re-audits just those checklists of a known job (a retry).
+   */
+  async run_checklist_audit(job: ChecklistAuditJob, only?: string[]): Promise<ChecklistAuditResult | null> {
+    const key = `${job.contract}/${job.run}`
+    this.checklistAuditJobs.set(key, job)
+    const say = (text: string, uiComponent?: any) =>
+      this.call('remixaiassistant' as any, 'handleExternalMessage', text, uiComponent).catch(() => { /* assistant panel unavailable */ })
+
+    const result = await this.withAssistantGate(Features.AI_AUDITOR, async () => {
+      const context = await this.checklistAuditContext(job)
+      const n = only ? only.length : job.checklists.length
+      void say(`Auditing \`${job.contract}\` against ${n} checklist${n === 1 ? '' : 's'}, one pass each, into \`${runFolder(job)}/\`...`)
+      return runChecklistAudit(job, {
+        readFile: path => this.call('fileManager', 'readFile', path),
+        writeFile: async (path, content) => { await this.call('fileManager', 'writeFile', path, content) },
+        exists: path => this.call('fileManager', 'exists', path),
+        audit: task => this.auditInference(CHECKLIST_PASS_PROMPT, context, task),
+        summarize: reports => this.auditInference(AUDIT_SUMMARY_PROMPT, `CONTRACT: ${job.contract} (${job.file})`, reports),
+        progress: message => { void say(message) }
+      }, only)
+    }).catch(e => {
+      void say(`The audit of \`${job.contract}\` could not run: ${e?.message || e}`)
+      return null
+    })
+    if (!result) return null
+
+    if (result.summaryPath) {
+      void say(`Audit finished: \`${result.summaryPath}\``, {
+        title: 'Rewrite the audit for another reader?',
+        tree: {
+          type: 'form',
+          action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'audience', key }),
+          submitLabel: 'Write it',
+          children: [{ type: 'radio_group', name: 'audience', label: 'Reader', required: true, options: AUDIT_REPORT_AUDIENCES.map(a => ({ label: a.label, value: a.slug })) }]
+        }
+      })
+    } else {
+      const lines = result.failed.map(f => `- \`${f.checklist}\`: ${f.error}`).join('\n')
+      void say(`The audit of \`${job.contract}\` is not complete: ${result.failed.length} step${result.failed.length === 1 ? '' : 's'} failed, so summary.md was not written.\n\n${lines}`, {
+        title: 'Retry',
+        tree: {
+          type: 'stack',
+          direction: 'column',
+          gap: 1,
+          children: result.failed.map(f => ({
+            type: 'button',
+            style: 'primary',
+            label: f.checklist === 'summary' ? 'Retry the summary' : `Retry ${f.checklist}`,
+            action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'retry', key, checklist: f.checklist })
+          }))
+        }
+      })
+    }
+    return result
+  }
+
+  /** A click on a retry button or the audience picker posted by run_checklist_audit. */
+  async checklistAuditAction(action: string, data?: Record<string, any>): Promise<void> {
+    let parsed: { op?: string, key?: string, checklist?: string }
+    try { parsed = JSON.parse(String(action).slice(HARNESS_ACTION_PREFIX.length)) } catch (e) { return }
+    // Only jobs this session started: a model-made button cannot invent one.
+    const job = this.checklistAuditJobs.get(parsed?.key)
+    if (!job) return
+    if (parsed.op === 'retry' && parsed.checklist) {
+      await this.run_checklist_audit(job, [parsed.checklist])
+    } else if (parsed.op === 'audience') {
+      const audience = AUDIT_REPORT_AUDIENCES.find(a => a.slug === data?.audience)
+      if (audience) await this.writeAuditAudience(job, audience)
+    }
+  }
+
+  private checklistAuditJobs = new Map<string, ChecklistAuditJob>()
+
+  /** The prefix every pass shares: the contract with its imports, then Slither. */
+  private async checklistAuditContext(job: ChecklistAuditJob): Promise<string> {
+    let sources: Record<string, { content: string }> = {}
+    try {
+      const abstract: any = await this.call('compilerArtefacts' as any, 'getCompilerAbstract', job.file)
+      sources = abstract?.source?.sources || {}
+    } catch (e) { /* not compiled — the file alone below */ }
+    if (!sources[job.file]) sources = { ...sources, [job.file]: { content: await this.call('fileManager', 'readFile', job.file) } }
+    const code = Object.entries(sources)
+      .map(([path, s]) => `### ${path}${path === job.file ? ' (under audit)' : ' (import)'}\n\`\`\`solidity\n${s?.content ?? ''}\n\`\`\``)
+      .join('\n\n')
+
+    let slither = `Not run: the contract did not compile (${job.compileError}).`
+    if (!job.compileError) {
+      const scan = await new SlitherHandler().execute({ filePath: job.file }, this as any).catch((e: any) => ({ isError: true, content: [{ type: 'text', text: e?.message }]} as any))
+      slither = mcpResultToString(scan)
+    }
+    return `CONTRACT: ${job.contract}\nFILE: ${job.file}\n\n## Source\n\n${code}\n\n## Slither results\n\n${slither}`
+  }
+
+  private async writeAuditAudience(job: ChecklistAuditJob, audience: { label: string, slug: string }): Promise<void> {
+    const say = (text: string) => this.call('remixaiassistant' as any, 'handleExternalMessage', text).catch(() => { /* panel unavailable */ })
+    const path = `${runFolder(job)}/summary_${audience.slug}.md`
+    await this.withAssistantGate(Features.AI_AUDITOR, async () => {
+      const reports = await Promise.all([summaryPath(job), ...job.checklists.map(c => reportPath(job, c))]
+        .map(async p => `## ${p}\n\n${await this.call('fileManager', 'readFile', p)}`))
+      const text = (await this.auditInference(AUDIT_AUDIENCE_PROMPT, reports.join('\n\n---\n\n'), `Write the version for: ${audience.label}`))?.trim()
+      if (!text) throw new Error('empty answer')
+      await this.call('fileManager', 'writeFile', path, text)
+      if (!(await this.call('fileManager', 'exists', path))) throw new Error('the file was not found on disk after writing it')
+      void say(`Wrote \`${path}\`.`)
+    }).catch(e => { void say(`Could not write \`${path}\`: ${e?.message || e}`) })
+  }
+
+  /** One tool-free audit call: DeepAgent with prompt caching, or the remote inferencer. */
+  private async auditInference(systemPrompt: string, context: string, task: string): Promise<string> {
+    if (this.deepAgentEnabled && this.deepAgentInferencer) {
+      await this.deepAgentManager.awaitReady()
+      // The awaited rebuild may have torn the inferencer down; see answer().
+      if (this.deepAgentInferencer) return this.deepAgentInferencer.audit_inference(systemPrompt, context, task)
+    }
+    const option = { ...GenerationParams, stream: false, stream_result: false, return_stream_response: false }
+    const text = await this.remoteInferencer.basic_prompt(`${systemPrompt}\n\n${context}\n\n${task}`, option)
+    return typeof text === 'string' ? text : String(text ?? '')
   }
 
   async code_generation(prompt: string, params: IParams=CompletionParams): Promise<any> {

@@ -89,7 +89,8 @@ export interface RemixUiRemixAiAssistantHandle {
   submitCurrentInput: () => Promise<void>
   /** Focus the prompt; `highlight` also plays the one-shot spotlight around the prompt box */
   focusInput: (options?: { highlight?: boolean }) => void
-  addAssistantMessage: (text: string) => void
+  /** `uiComponent` attaches a generative-UI payload, e.g. harness retry buttons */
+  addAssistantMessage: (text: string, uiComponent?: any) => void
   clearChat: () => void
   /** Returns current chat history array */
   getHistory: () => ChatMessage[]
@@ -418,7 +419,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   useEffect(() => {
     const external = props.plugin.externalMessage
     if (external?.text) {
-      setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'assistant', content: external.text, timestamp: external.timestamp, sentiment: 'none' }])
+      setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'assistant', content: external.text, timestamp: external.timestamp, sentiment: 'none', uiComponent: external.uiComponent }])
       props.plugin.externalMessage = null
     }
   }, [props.plugin.externalMessage])
@@ -2182,6 +2183,11 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
     setMessages(prev => prev.map(m => m.id === msgId ? { ...m, uiComponentStale: true } : m))
   }, [])
 
+  /** Harness buttons (audit retry, audience picker) go to remixAI, never to the model. */
+  const handleHarnessAction = useCallback((action: string, data?: Record<string, any>) => {
+    void props.plugin.call('remixAI', 'checklistAuditAction', action, data).catch((e: any) => remixAILogger.warn('[Harness] action failed', e))
+  }, [props.plugin])
+
   const handleDappReviewAcceptAll = useCallback(async (msgId: string) => {
     remixAILogger.log('[DAppReview] Accept all for message:', msgId)
     await closeDiffSessions()
@@ -3317,9 +3323,9 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
         }
         box.addEventListener('animationend', done)
       },
-      addAssistantMessage: (text: string) => {
+      addAssistantMessage: (text: string, uiComponent?: any) => {
         if (!text) return
-        setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'assistant', content: text, timestamp: Date.now(), sentiment: 'none' }])
+        setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'assistant', content: text, timestamp: Date.now(), sentiment: 'none', uiComponent }])
       },
       clearChat: () => {
         setMessages([])
@@ -3723,6 +3729,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
                       fileChangesByMessage={fileChangesByMessage}
                       onOpenFileChange={openFileChange}
                       onUiComponentAnswered={handleUiComponentAnswered}
+                      onHarnessAction={handleHarnessAction}
                       pendingApprovalCount={pendingApprovals.length}
                     />
                     {jumpToLatestEl}
@@ -3826,6 +3833,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
                         fileChangesByMessage={fileChangesByMessage}
                         onOpenFileChange={openFileChange}
                         onUiComponentAnswered={handleUiComponentAnswered}
+                        onHarnessAction={handleHarnessAction}
                         pendingApprovalCount={pendingApprovals.length}
                       />
                       {jumpToLatestEl}

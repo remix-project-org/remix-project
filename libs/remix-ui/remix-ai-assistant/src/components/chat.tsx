@@ -7,7 +7,7 @@ import { DAppUpdateReviewCard } from './DAppUpdateReviewCard'
 import { GenerativeUIRenderer, describeUIAnswer } from './GenerativeUIRenderer'
 import type { ChatPromptMetadata } from '@remix-api'
 import { FileChangeGroup, splitAnswerAtChanges } from './fileChangeLines'
-import { AIFileChangeRecord } from '@remix/remix-ai-core'
+import { AIFileChangeRecord, HARNESS_ACTION_PREFIX } from '@remix/remix-ai-core'
 import { AiMarkdown } from './aiMarkdown'
 
 /** Content with the streaming turn separators (`---`) and whitespace removed. */
@@ -61,6 +61,7 @@ export interface ChatHistoryComponentProps {
   allowedMcps: string[]
   /** Marks a rendered component as answered so it stops accepting clicks. */
   onUiComponentAnswered?: (msgId: string) => void
+  onHarnessAction?: (action: string, data?: Record<string, any>) => void
   /** DApp update review handlers */
   onDappReviewAcceptAll?: (msgId: string) => void
   onDappReviewRevertAll?: (msgId: string) => void
@@ -241,6 +242,7 @@ export const ChatHistoryComponent: React.FC<ChatHistoryComponentProps> = ({
   fileChangesByMessage,
   onOpenFileChange,
   onUiComponentAnswered,
+  onHarnessAction,
   handleLoadSkills,
   showThinking = false,
   pendingApprovalCount = 0
@@ -407,6 +409,11 @@ export const ChatHistoryComponent: React.FC<ChatHistoryComponentProps> = ({
                       payload={msg.uiComponent}
                       onAction={(action, data) => {
                         if (msg.uiComponentStale) return
+                        if (action.startsWith(HARNESS_ACTION_PREFIX)) {
+                          onUiComponentAnswered?.(msg.id)
+                          onHarnessAction?.(action, data)
+                          return
+                        }
                         const text = data && Object.keys(data).length > 0
                           ? `[ui:${action}]\n${JSON.stringify(data, null, 2)}`
                           : `[ui:${action}]`

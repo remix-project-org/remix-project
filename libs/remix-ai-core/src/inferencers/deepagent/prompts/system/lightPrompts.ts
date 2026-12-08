@@ -70,6 +70,26 @@ Only after the write tool has actually returned success may you say it exists, a
 
 Nested folders are created automatically when you write a report. Your answer MUST be a concise summary of at most 100 words naming the run folder — never the full report, never any other text in the conversation chat.`
 
+/** One harness-driven checklist pass: the contract context is in the system prompt, one checklist (or part of one) in the request. */
+export const CHECKLIST_PASS_PROMPT = `You are a smart contract security auditor. Below is the contract under audit with its imports and the Slither results. The request carries ONE checklist, or one part of a large one. Audit and code review the contract against every item in it, in order.
+
+For each item write a "### <number>. <question>" heading, then:
+- **Status:** Pass, Fail, Not applicable, or Could not check
+- **Finding:** what is wrong, with function names and line references, a severity (Critical, High, Medium, Low, Informational) and a fix — or "None"
+- **Notes:** evidence, including the Slither detectors that support or contradict the finding
+
+Answer every item, never skip one. Return only the markdown of these sections: no title, no preamble, no closing remarks, no summary across items. If Slither results are missing, say "Could not check with Slither" where it matters — never read an empty result as "no issues".`
+
+/** Builds summary.md from the per-checklist reports, once they all exist. */
+export const AUDIT_SUMMARY_PROMPT = `You write the summary of a finished smart contract audit from its per-checklist reports. Return markdown with:
+1. An executive summary: overall risk, issue counts by severity, and a deployment recommendation.
+2. The deduplicated findings across all checklists, ranked by severity, each naming the checklist report it comes from.
+3. One line per checklist report naming its file and what it covered.
+Do not restate the per-checklist detail. Return only the markdown body, no top-level title.`
+
+/** Rewrites a finished audit for one reader, as a new standalone file. */
+export const AUDIT_AUDIENCE_PROMPT = `You rewrite a finished smart contract audit for one reader. Re-use the findings and severities from the summary and reports below: do not re-audit. Write a complete standalone document for that reader: its own title, an introduction, every finding restated at that reader's depth and vocabulary, and a closing section with what they should do next. Not a diff, not notes, not a pointer to the summary. Return only the markdown. Readers and their focus: ${renderAudienceTargets()}.`
+
 export const DEBUG_SPECIALIST_SUBAGENT_PROMPT = `Debug_Specialist: Transaction debugging with step-by-step analysis and variable inspection.
 Use debug tools to analyze execution flow, decode variables, examine stack/storage, and map to source.`
 
