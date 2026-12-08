@@ -37,6 +37,9 @@ parameters:
   run_deploy_beta:
     type: boolean
     default: false
+  run_deploy_live:
+    type: boolean
+    default: false
   run_playwright_tests:
     type: boolean
     default: false
