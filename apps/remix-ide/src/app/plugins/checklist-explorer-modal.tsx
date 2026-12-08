@@ -11,7 +11,7 @@ const pluginProfile = {
   name: 'checklistexplorermodal',
   displayName: 'Checklist Explorer Modal',
   description: 'Audit Checklist Explorer Modal',
-  methods: [],
+  methods: ['openAudit'],
   events: [],
   maintainedBy: 'Remix',
   kind: 'checklistexplorermodal',
@@ -46,6 +46,20 @@ export class ChecklistExplorerModalPlugin extends Plugin {
 
   setAppStateDispatch(appStateDispatch: React.Dispatch<AppAction>) {
     this.appStateDispatch = appStateDispatch
+  }
+
+  /**
+   * The one Full Security Audit flow. Every "Full Security Audit" button opens
+   * the audit window (AI match, audit model, then the harness), so no entry
+   * point skips a step the others take.
+   */
+  async openAudit() {
+    try {
+      if (await this.call('rightSidePanel' as any, 'isPanelHidden')) await this.call('rightSidePanel' as any, 'togglePanel')
+      await this.call('menuicons' as any, 'select', 'remixaiassistant')
+      await this.call('remixaiassistant' as any, 'newConversation')
+    } catch (e) { /* assistant panel unavailable: the audit window still opens */ }
+    this.appStateDispatch({ type: appActionTypes.showChecklistModal, payload: 'audit' })
   }
 
   /**

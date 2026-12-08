@@ -6,7 +6,7 @@
  */
 
 import tape from 'tape'
-import { TaskCostTable, capacityModel, capacitySummary, isStale, pluralTitle, profiledModels, taskCapacity } from '../../../libs/remix-ui/plan-manager/src/lib/ai-task-costs'
+import { TaskCostTable, auditCreditEstimate, capacityModel, capacitySummary, isStale, pluralTitle, profiledModels, taskCapacity } from '../../../libs/remix-ui/plan-manager/src/lib/ai-task-costs'
 
 const cost = (medianCredits: number, successRate = 1) => ({ medianCredits, p90Credits: medianCredits, runs: 3, successRate, medianDurationMs: 1000 })
 
@@ -101,5 +101,18 @@ tape('capacitySummary and the shared model pick follow the selected model', (t) 
   unsubscribe()
   capacityModel.set('default')
   t.deepEqual(seen, ['premium'], 'listeners fire once per change, not after unsubscribing')
+  t.end()
+})
+
+tape('auditCreditEstimate scales the measured 3-pass run to the checklists picked', (t) => {
+  const table: TaskCostTable = {
+    ...TABLE,
+    models: { ...TABLE.models, premium: { id: 'sonnet-latest', label: 'Sonnet', served: [{ model: 'anthropic/claude-sonnet-5.5', share: 1 }] } },
+    tasks: [{ id: 'full-security-audit', title: 'full security audit (2 checklists)', costs: { premium: { ...cost(9000), p90Credits: 12000 } } }]
+  }
+  t.deepEqual(auditCreditEstimate(2, 'sonnet-latest', table), { low: 9000, high: 12000 }, 'same passes as measured')
+  t.deepEqual(auditCreditEstimate(11, 'anthropic/claude-sonnet-5.5', table), { low: 36000, high: 48000 }, '12 passes, matched by served model')
+  t.equal(auditCreditEstimate(5, 'some-other-model', table), null, 'no measurement, no guess')
+  t.equal(auditCreditEstimate(5, 'sonnet-latest', TABLE), null, 'no full-security-audit row yet')
   t.end()
 })

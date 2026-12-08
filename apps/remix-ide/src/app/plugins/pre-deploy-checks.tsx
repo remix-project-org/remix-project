@@ -622,12 +622,17 @@ export class PreDeployChecksPlugin extends ViewPlugin implements CheckHost {
     await this.call('planManager' as any, 'open', { reason: 'feature-required', requiredFeature: 'ai:auditor' })
   }
 
-  /** Same audit as the Solidity compiler's Security Audit button, in RemixAI chat. */
+  /** Same audit as every other Security Audit button: the audit window for subscribers, a chat audit otherwise. */
   async securityAudit (target?: string, source = 'checks') {
     const file = target || this.currentFile
     if (!file) return
     this.track('securityAudit', source)
     const hasAuditor = await this.call('assistantState', 'hasFeature', 'ai:auditor').catch(() => false)
+    // Subscribers get the full audit (AI match, then the harness), the same flow as every other audit button.
+    if (hasAuditor) {
+      await this.call('checklistexplorermodal' as any, 'openAudit')
+      return
+    }
     const upsell = hasAuditor ? '' : ' At the end, mention that a more thorough and complete security audit with deeper analysis and detailed reporting is available in the Remix Pro plan.'
     const fileRef = ` File to analyze: ${file}.`
     const prompt = `Perform a security audit of the following smart contract.${fileRef} Identify vulnerabilities, potential attack vectors, reentrancy issues, access control problems, and any other security risks.${upsell}`

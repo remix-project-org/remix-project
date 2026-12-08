@@ -62,7 +62,7 @@ export const TASK_COSTS = measured as TaskCostTable
  */
 export const MIX_WEIGHTS: Record<string, number> = {
   'gas-audit-simple': 0.2,
-  'security-audit-complex': 0.25,
+  'full-security-audit': 0.25,
   'frontend-generation': 0.2,
   'contract-generation-agent': 0.15,
   'contract-generation-generate': 0.1,
@@ -130,6 +130,24 @@ export function profiledModels(table: TaskCostTable = TASK_COSTS): { tier: CostT
       const mostlyServed = top && top.model !== model.id && top.model !== 'unknown' ? top.model : null
       return { tier, label: model.label, mostlyServed }
     })
+}
+
+/** Passes in the benchmark's full-security-audit run: 2 checklists plus the open-ended pass. */
+export const MEASURED_AUDIT_PASSES = 3
+
+/**
+ * Credit range (median to p90) for a Full Security Audit with `checklists`
+ * checklists on the model `modelId`, scaled from the benchmark run by number of
+ * passes. Null when that model has no usable measurement: the audit window then
+ * says so instead of guessing.
+ */
+export function auditCreditEstimate(checklists: number, modelId: string, table: TaskCostTable = TASK_COSTS): { low: number, high: number } | null {
+  const task = table.tasks.find((t) => t.id === 'full-security-audit')
+  const tier = Object.entries(table.models).find(([, m]) => m.id === modelId || m.served?.[0]?.model === modelId)?.[0]
+  const cost = tier ? task?.costs[tier] : undefined
+  if (!usable(cost)) return null
+  const scale = (checklists + 1) / MEASURED_AUDIT_PASSES
+  return { low: Math.round(cost.medianCredits * scale), high: Math.round(cost.p90Credits * scale) }
 }
 
 export function isStale(table: TaskCostTable = TASK_COSTS, now: Date = new Date()): boolean {

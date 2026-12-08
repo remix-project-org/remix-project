@@ -36,6 +36,8 @@ export interface AIModel {
   available: boolean
   /** Backend-supplied reason when `available === false`. e.g. 'feature_required'. */
   reason?: string
+  /** The backend's refusal message when reason is 'model_unavailable' (an outage, not a plan limit). */
+  unavailableMessage?: string
   requireAPIKey?: boolean
   /** Backend ordering hint. */
   sortOrder: number

@@ -5,7 +5,7 @@ import { TrackingContext } from '@remix-ide/tracking'
 import { CustomTooltip, isQuickDappRemixVMIdentifier, normalizeQuickDappEnvironment } from '@remix-ui/helper'
 import { ToggleSwitch } from '@remix-ui/toggle'
 import { QuickDappContractSelector, QuickDappSetupOptions, QuickDappFigmaPreparationResult } from '@remix-ui/quick-dapp-v2'
-import { appActionTypes, AppAction, AppContext, useAuth } from '@remix-ui/app'
+import { useAuth } from '@remix-ui/app'
 import type { CompletionNudge } from '../plugins/completion-nudge'
 import './styles/bottom-bar.css'
 
@@ -16,7 +16,6 @@ interface BottomBarProps {
 const SUPPORTED_EXTENSIONS = ['sol', 'vy', 'circom', 'js', 'ts']
 
 export const BottomBar = ({ plugin }: BottomBarProps) => {
-  const { appStateDispatch } = useContext(AppContext)
   const { features } = useAuth()
   const hasAuditorPermission = useMemo(() => {
     if (!features) return false
@@ -423,8 +422,7 @@ For Inline mode, preserve the existing /frontend overwrite confirmation flow.`
       return
     }
     try {
-      await openAIAssistant()
-      appStateDispatch({ type: appActionTypes.showChecklistModal, payload: 'audit' })
+      await plugin.call('checklistexplorermodal' as any, 'openAudit')
     } catch (err) {
       console.error('Security audit failed:', err)
     }

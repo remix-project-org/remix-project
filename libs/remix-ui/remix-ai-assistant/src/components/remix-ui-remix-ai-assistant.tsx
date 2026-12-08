@@ -3153,6 +3153,11 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   const handleLockedModelClick = useCallback((selectionKey: string, _modelName: string) => {
     const { id: modelId, provider } = parseModelKey(selectionKey)
     const model = findModel(availableModels, modelId, provider)
+    // An outage, not a plan limit: say what the backend said instead of opening the plans.
+    if (model?.reason === 'model_unavailable') {
+      props.plugin.call('notification', 'toast', `${model.displayName || modelId} is unavailable right now: ${model.unavailableMessage}`).catch(() => { /* noop */ })
+      return
+    }
     let reason: 'auth-required' | 'email-unverified' | 'feature-required' | 'quota-exhausted' = 'feature-required'
     let requiredFeature: string | null = null
     if (model?.reason === 'auth_required' || modelId === '__signin__') {

@@ -513,6 +513,12 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
   }
 
   const startAudit = async (auditType: 'security' | 'gas') => {
+    // Subscribers get the full audit (AI match, then the harness), the same flow as every other audit button.
+    if (auditType === 'security' && hasAuditorPermission) {
+      trackMatomoEvent({ category: 'compilerContainer', action: 'startAIAudit', name: '', isClick: true })
+      await (api as any).call('checklistexplorermodal', 'openAudit')
+      return
+    }
     if (auditType === 'gas') {
       try {
         await (api as any).call('skillsexplorermodal', 'loadSkill', 'coding-solidity-gas-optimization')

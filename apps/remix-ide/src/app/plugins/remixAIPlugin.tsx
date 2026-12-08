@@ -6,7 +6,7 @@ import { CodeCompletionAgent, ContractAgent, workspaceAgent, IContextType, mcpDe
 import { MCPInferencer, DeepAgentInferencer, onApiKeysChange, DeepAgentErrorType } from '@remix/remix-ai-core';
 import { IMCPServer, IMCPConnectionStatus } from '@remix/remix-ai-core';
 import { RemixMCPServer, createRemixMCPServer } from '@remix/remix-ai-core';
-import { AIModel, isBedrockModel, BEDROCK_API_KEY_SETTING } from '@remix/remix-ai-core';
+import { AIModel, isBedrockModel, BEDROCK_API_KEY_SETTING, findModel } from '@remix/remix-ai-core';
 import { aiErrorFromException, parseAIErrorEnvelope, isInsufficientCreditsError, type AIError } from '@remix/remix-ai-core';
 import { runLightSecurityCheck, LIGHT_SECURITY_CHECK_DEFAULT_MODEL, type LightSecurityCheckOutcome, type LightSecurityCheckMode } from '@remix/remix-ai-core';
 import { buildAuditMatchSchema, buildAuditMatchPrompt, filterAuditMatches, parseLooseJson, AUDIT_CATEGORY_MATCH_PROMPT } from '@remix/remix-ai-core';
@@ -895,13 +895,13 @@ export class RemixAIPlugin extends Plugin {
         readFile: path => this.call('fileManager', 'readFile', path),
         writeFile: async (path, content) => { await this.call('fileManager', 'writeFile', path, content) },
         exists: path => this.call('fileManager', 'exists', path),
-        audit: task => this.auditInference(AUDIT_PASS_PROMPT, context, task).catch(e => {
+        audit: task => this.auditInference(AUDIT_PASS_PROMPT, context, task, job).catch(e => {
           // Fewer items will not fix these, so the runner must not split on them.
           const status = e?.status ?? e?.response?.status
           if (e && typeof e === 'object' && (isInsufficientCreditsError(this.toAIError(e)) || status === 401 || status === 403 || e.name === 'AbortError')) e.fatal = true
           throw e
         }),
-        summarize: reports => this.auditInference(AUDIT_SUMMARY_PROMPT, `CONTRACT: ${job.contract} (${job.file})`, reports),
+        summarize: reports => this.auditInference(AUDIT_SUMMARY_PROMPT, `CONTRACT: ${job.contract} (${job.file})`, reports, job),
         progress: message => { void say(message) }
       }, only)
     }).catch(e => {
@@ -1009,7 +1009,7 @@ export class RemixAIPlugin extends Plugin {
     await this.withAssistantGate(Features.AI_AUDITOR, async () => {
       const reports = await Promise.all([summaryPath(job), ...auditPasses(job).map(c => reportPath(job, c))]
         .map(async p => `## ${p}\n\n${await this.call('fileManager', 'readFile', p)}`))
-      const text = (await this.auditInference(AUDIT_AUDIENCE_PROMPT, reports.join('\n\n---\n\n'), `Write the version for: ${audience.label}`))?.trim()
+      const text = (await this.auditInference(AUDIT_AUDIENCE_PROMPT, reports.join('\n\n---\n\n'), `Write the version for: ${audience.label}`, job)).text?.trim()
       if (!text) throw new Error('empty answer')
       await this.call('fileManager', 'writeFile', path, text)
       if (!(await this.call('fileManager', 'exists', path))) throw new Error('the file was not found on disk after writing it')
@@ -1018,15 +1018,25 @@ export class RemixAIPlugin extends Plugin {
   }
 
   /** One tool-free audit call: DeepAgent with prompt caching, or the remote inferencer. */
-  private async auditInference(systemPrompt: string, context: string, task: string): Promise<string> {
+  private async auditInference(systemPrompt: string, context: string, task: string, job: ChecklistAuditJob): Promise<{ text: string, model?: string }> {
     if (this.deepAgentEnabled && this.deepAgentInferencer) {
       await this.deepAgentManager.awaitReady()
       // The awaited rebuild may have torn the inferencer down; see answer().
-      if (this.deepAgentInferencer) return this.deepAgentInferencer.audit_inference(systemPrompt, context, task)
+      if (this.deepAgentInferencer) return this.deepAgentInferencer.audit_inference(systemPrompt, context, task, await this.auditModelSelection(job))
     }
     const option = { ...GenerationParams, stream: false, stream_result: false, return_stream_response: false }
     const text = await this.remoteInferencer.basic_prompt(`${systemPrompt}\n\n${context}\n\n${task}`, option)
-    return typeof text === 'string' ? text : String(text ?? '')
+    return { text: typeof text === 'string' ? text : String(text ?? '') }
+  }
+
+  /** The model picked for this audit in the modal, independent of the chat picker; undefined keeps the chat model. */
+  private async auditModelSelection(job: ChecklistAuditJob) {
+    if (!job.model || !job.modelProvider || job.modelProvider === 'ollama') return undefined
+    const models: AIModel[] = await this.call('assistantState' as any, 'getAvailableModels').catch(() => [])
+    const model = findModel(models, job.model, job.modelProvider)
+    if (!model) return undefined
+    if (model.available === false) throw Object.assign(new Error(`${model.displayName || model.id} is not available on your plan. Pick another model in the audit window.`), { fatal: true })
+    return { provider: model.provider, modelId: model.id, routeProvider: model.routeProvider }
   }
 
   async code_generation(prompt: string, params: IParams=CompletionParams): Promise<any> {

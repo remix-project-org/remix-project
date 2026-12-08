@@ -11,7 +11,7 @@ import {
 } from '../types/mcpTools';
 import { Plugin } from '@remixproject/engine';
 import { CompilerAbstract } from "@remix-project/remix-solidity";
-import { newRunId } from '../../helpers/auditTaxonomy';
+import { newRunId, loadAuditModel } from '../../helpers/auditTaxonomy';
 import { relativeImports, runSlitherService, slitherBrief } from '../../helpers/slither';
 import type { ChecklistAuditJob } from '../../helpers/checklistAudit';
 
@@ -131,13 +131,15 @@ export class StartChecklistAuditHandler extends BaseToolHandler {
       if (!compiled?.source?.sources) {
         return this.createErrorResult(`${args.filePath} is not compiled. Compile it, then call start_checklist_audit again: the audit needs the artifacts for Slither.`);
       }
+      const auditModel = loadAuditModel();
       const job: ChecklistAuditJob = {
         contract: args.contract,
         file: args.filePath,
         checklistDir,
         checklists,
         run: args.run || newRunId(),
-        model: remixAI.selectedModelId || undefined
+        model: auditModel?.id || remixAI.selectedModelId || undefined,
+        modelProvider: auditModel?.provider
       };
       // Not awaited: a run takes up to an hour and reports to the chat itself.
       void remixAI.run_checklist_audit(job);

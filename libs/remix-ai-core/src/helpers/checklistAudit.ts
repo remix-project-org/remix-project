@@ -25,19 +25,24 @@ export interface ChecklistAuditJob {
   /** Checklist file names without .md. */
   checklists: string[]
   run: string
+  /** The model picked for the audit, sent with every pass whatever the chat picker says. */
   model?: string
+  modelProvider?: string
   /** Why the contract did not compile, when it did not. */
   compileError?: string
 }
+
+/** A model answer, with the model that actually served it when the provider says so. */
+export type AuditAnswer = string | { text: string, model?: string }
 
 export interface ChecklistAuditIO {
   readFile: (path: string) => Promise<string>
   writeFile: (path: string, content: string) => Promise<void>
   exists: (path: string) => Promise<boolean>
   /** One fresh-context audit of a checklist (or batch of it); returns the report body. Errors with `fatal: true` are never retried on fewer items. */
-  audit: (task: string) => Promise<string>
+  audit: (task: string) => Promise<AuditAnswer>
   /** Builds summary.md from the open-ended report and every checklist report. */
-  summarize: (reports: string) => Promise<string>
+  summarize: (reports: string) => Promise<AuditAnswer>
   progress?: (message: string) => void
 }
 
@@ -98,6 +103,17 @@ const checklistTask = (checklist: string, items: string[], partial: boolean): st
   `${CHECKLIST_PASS_TASK}\n\nCHECKLIST: ${checklist}` + (partial ? ' (one part of a larger checklist; answer only the items below)' : '') +
   `\n\n${items.join('---\n')}`
 
+/** The answer's text; the serving model, if reported, is added to `served`. */
+const answerText = (answer: AuditAnswer, served: Set<string>): string => {
+  if (typeof answer === 'string') return answer.trim()
+  if (answer?.model) served.add(answer.model)
+  return (answer?.text ?? '').trim()
+}
+
+/** The "Model:" line, written by the harness: the models that served the calls, else the one requested. */
+const modelLine = (job: ChecklistAuditJob, served: Set<string>): string =>
+  served.size ? `Model: ${Array.from(served).join(', ')}\n\n` : job.model ? `Model: ${job.model} (requested; the provider did not report the served model)\n\n` : ''
+
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e)) || 'unknown error'
 
 async function pool<T>(items: T[], size: number, run: (item: T) => Promise<void>): Promise<void> {
@@ -124,22 +140,22 @@ export async function runChecklistAudit(job: ChecklistAuditJob, io: ChecklistAud
   }
 
   /** Audit some items; a failed pass on several items is halved and retried, down to one item. */
-  const auditItems = async (checklist: string, items: string[], partial: boolean): Promise<string[]> => {
+  const auditItems = async (checklist: string, items: string[], partial: boolean, served: Set<string>): Promise<string[]> => {
     try {
-      const body = (await io.audit(checklistTask(checklist, items, partial)))?.trim()
+      const body = answerText(await io.audit(checklistTask(checklist, items, partial)), served)
       if (!body) throw new Error('empty answer')
       return [body]
     } catch (e) {
       // Credit, auth and abort errors fail the same way on any size; splitting would only multiply them.
       if (items.length < 2 || (e as any)?.fatal) throw e
       const mid = Math.ceil(items.length / 2)
-      return [...await auditItems(checklist, items.slice(0, mid), true), ...await auditItems(checklist, items.slice(mid), true)]
+      return [...await auditItems(checklist, items.slice(0, mid), true, served), ...await auditItems(checklist, items.slice(mid), true, served)]
     }
   }
 
   /** The open-ended pass is one call over the whole contract: there are no items to split. */
-  const auditOpenEnded = async (): Promise<string[]> => {
-    const body = (await io.audit(OPEN_ENDED_PASS_TASK))?.trim()
+  const auditOpenEnded = async (served: Set<string>): Promise<string[]> => {
+    const body = answerText(await io.audit(OPEN_ENDED_PASS_TASK), served)
     if (!body) throw new Error('empty answer')
     return [body]
   }
@@ -154,13 +170,14 @@ export async function runChecklistAudit(job: ChecklistAuditJob, io: ChecklistAud
     }
     try {
       const parts: string[] = []
-      if (checklist === OPEN_ENDED_PASS) parts.push(...await auditOpenEnded())
+      const served = new Set<string>()
+      if (checklist === OPEN_ENDED_PASS) parts.push(...await auditOpenEnded(served))
       else {
         const batches = splitChecklistItems(await io.readFile(`${job.checklistDir}/${checklist}.md`))
-        for (const batch of batches) parts.push(...await auditItems(checklist, batch, batches.length > 1))
+        for (const batch of batches) parts.push(...await auditItems(checklist, batch, batches.length > 1, served))
       }
       const title = checklist === OPEN_ENDED_PASS ? 'Open-ended pass' : checklist
-      const header = `# Security Audit Report — ${title}\n\n` + (job.model ? `Model: ${job.model}\n\n` : '') +
+      const header = `# Security Audit Report — ${title}\n\n` + modelLine(job, served) +
         `Contract: ${job.contract} (${job.file})\n\n`
       const path = reportPath(job, checklist)
       await io.writeFile(path, header + parts.join('\n\n'))
@@ -188,10 +205,11 @@ export async function runChecklistAudit(job: ChecklistAuditJob, io: ChecklistAud
   }
   try {
     const reports = await Promise.all(passes.map(async c => `## ${reportPath(job, c)}\n\n${await io.readFile(reportPath(job, c))}`))
-    const summary = (await io.summarize(reports.join('\n\n---\n\n')))?.trim()
+    const served = new Set<string>()
+    const summary = answerText(await io.summarize(reports.join('\n\n---\n\n')), served)
     if (!summary) throw new Error('empty summary')
     const path = summaryPath(job)
-    await io.writeFile(path, `# Audit Summary — ${job.contract}\n\n` + (job.model ? `Model: ${job.model}\n\n` : '') + summary)
+    await io.writeFile(path, `# Audit Summary — ${job.contract}\n\n` + modelLine(job, served) + summary)
     if (!(await io.exists(path))) throw new Error('summary.md was not found on disk after writing it')
     result.summaryPath = path
   } catch (e) {

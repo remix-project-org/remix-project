@@ -4652,7 +4652,7 @@ function avgCapacityLine(credits: number, limit = Infinity): string | null {
 
 const TASK_PUNCHLINES: Record<string, string> = {
   'gas-audit-simple':          'Slash tx costs before mainnet',
-  'security-audit-complex':    'Catch exploits before hackers do',
+  'full-security-audit':       'Catch exploits before hackers do',
   'frontend-generation':       'From ABI to full dApp UI',
   'contract-generation-agent': 'Describe it in plain English, deploy it',
   'fix-compile-error':         'Unblock yourself in seconds',
