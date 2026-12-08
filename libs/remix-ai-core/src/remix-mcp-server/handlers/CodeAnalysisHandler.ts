@@ -12,7 +12,7 @@ import {
 import { Plugin } from '@remixproject/engine';
 import { CompilerAbstract } from "@remix-project/remix-solidity";
 import { newRunId, loadAuditModel } from '../../helpers/auditTaxonomy';
-import { relativeImports, runSlitherService, slitherBrief } from '../../helpers/slither';
+import { slitherRequest, runSlitherService, slitherBrief } from '../../helpers/slither';
 import type { ChecklistAuditJob } from '../../helpers/checklistAudit';
 
 export class SlitherHandler extends BaseToolHandler {
@@ -68,14 +68,8 @@ export async function runSlitherScan(plugin: Plugin, filePath: string): Promise<
     if (!(await plugin.call('fileManager', 'exists', filePath))) return { ok: false, error: `File not found: ${filePath}` };
     const compilation: CompilerAbstract = await plugin.call('compilerArtefacts' as any, 'getCompilerAbstract', filePath);
     if (!compilation?.source?.sources) return { ok: false, error: 'No compilation result available for the specified file path. Please compile the contract first.' };
-    // The version this file was built with: with a compiler config file the
-    // compiler panel's current version can differ from it.
-    const version = compilation.languageversion || (await plugin.call('solidity' as any, 'getCurrentCompilerConfig'))?.currentVersion;
-    const report = await runSlitherService(
-      endpointUrls.mcpCorsProxy + '/slither/analyze',
-      relativeImports(compilation.source.sources, (compilation.data as any)?.sources),
-      version
-    );
+    const { sources, version } = slitherRequest(compilation, (await plugin.call('solidity' as any, 'getCurrentCompilerConfig'))?.currentVersion);
+    const report = await runSlitherService(endpointUrls.mcpCorsProxy + '/slither/analyze', sources, version);
     if (!report?.success) return { ok: false, error: report?.error || 'Slither did not complete' };
     return { ok: true, brief: slitherBrief(report) };
   } catch (error) {

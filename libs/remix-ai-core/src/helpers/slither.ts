@@ -99,12 +99,25 @@ export function isDependencyPath (path?: string): boolean {
 }
 
 
-/** Send sources to the hosted Slither service and read its answer. Rejects only when the service can't be reached. */
+/**
+ * What the Slither service is sent for a compiled file. The version is the
+ * compiler's current one, as the pre-deploy panel sends it: a stored build's
+ * `languageversion` is only the word 'soljson'.
+ */
+export function slitherRequest (compilation: { source: { sources: Record<string, { content: string }> }, data?: any }, currentVersion: string): { sources: Record<string, { content: string }>, version: string } {
+  return { sources: relativeImports(compilation.source.sources, compilation.data?.sources), version: currentVersion }
+}
+
+/** A hung service would hold the audit (and its run lock) forever. */
+export const SLITHER_TIMEOUT_MS = 120_000
+
+/** Send sources to the hosted Slither service and read its answer. Rejects only when the service can't be reached or times out. */
 export async function runSlitherService (url: string, sources: Record<string, { content: string }>, version: string): Promise<SlitherReport> {
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sources, version })
+    body: JSON.stringify({ sources, version }),
+    signal: AbortSignal.timeout(SLITHER_TIMEOUT_MS)
   })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   const { analysis } = await response.json()

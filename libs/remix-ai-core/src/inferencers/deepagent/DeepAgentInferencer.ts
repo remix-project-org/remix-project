@@ -56,11 +56,15 @@ import { resolveHarnessProfile, applyHarnessToolRules } from './harnessProfiles'
 import { StreamEventHandler } from './StreamEventHandler'
 import { InactivityTimeoutManager } from './InactivityTimeoutManager'
 import { CONVERSATION_THREAD_PREFIX, DAPP_MAX_TOKENS } from '@remix/remix-ai-core'
+
 import { Features } from '@remix-api'
 import { flattenJSON, renderTree, toAbsolutePath } from './helpers/project'
 import { finishQuickDappWorkspaceLock, onQuickDappWorkspaceLockCreated, QuickDappWorkspaceLock } from '@remix-ui/helper'
 import { clearQuickDappGenerationContext } from '../../helpers/quickDappGenerationContext'
 import { clearQuickDappDocsContext } from '../../helpers/quickDappDocsContext'
+
+/** Longest one audit pass may take; a pass of a split checklist is far shorter. */
+const AUDIT_CALL_TIMEOUT_MS = 10 * 60_000
 
 /**
  * Whether a model is fit for code generation is now read from the backend
@@ -719,7 +723,9 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
         { type: 'text', text: sharedContext, ...(modelNeedsCacheBreakpoint(model) ? { cache_control: { type: 'ephemeral' } } : {}) }
       ] as any
     })
-    const response = await model.invoke([system, new HumanMessage(task)])
+    // A connection that stays open with no data would hold the audit forever. A
+    // TimeoutError (not an AbortError) is not fatal: the runner splits and retries.
+    const response = await model.invoke([system, new HumanMessage(task)], { signal: AbortSignal.timeout(AUDIT_CALL_TIMEOUT_MS) })
     const metadata: any = response?.response_metadata
     return { text: contentToText(response?.content as any), model: metadata?.model_name || metadata?.model || undefined }
   }
