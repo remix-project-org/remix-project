@@ -4,7 +4,7 @@ import { AiAssistantType } from '../types/componentTypes'
 import { MatomoEvent } from '@remix-api';
 import { Features } from '@remix-api';
 import { useAuth } from '@remix-ui/app'
-import { AppContext } from 'libs/remix-ui/app/src/lib/remix-app/context/context'
+import { AppContext } from '@remix-ui/app'
 import { TrackingContext } from '@remix-ide/tracking'
 import { CustomTooltip } from '@remix-ui/helper'
 import { AIModel } from '@remix/remix-ai-core'
