@@ -2,6 +2,8 @@
  * Harness-driven checklist audit.
  */
 
+import { CHECKLIST_PASS_TASK, OPEN_ENDED_PASS_TASK } from '../inferencers/deepagent/prompts/system/lightPrompts'
+
 /** Prefix of generative-UI actions the chat routes to the harness instead of the model. */
 export const HARNESS_ACTION_PREFIX = 'remix_harness:'
 
@@ -10,6 +12,9 @@ export const CHECKLIST_BATCH_SIZE = 15
 
 /** Checklists audited at the same time. */
 export const CHECKLIST_AUDIT_CONCURRENCY = 3
+
+/** The whole-contract pass every run adds beside its checklists, for exploits no checklist names. */
+export const OPEN_ENDED_PASS = 'open_ended'
 
 export interface ChecklistAuditJob {
   contract: string
@@ -31,7 +36,7 @@ export interface ChecklistAuditIO {
   exists: (path: string) => Promise<boolean>
   /** One fresh-context audit of a checklist (or batch of it); returns the report body. Errors with `fatal: true` are never retried on fewer items. */
   audit: (task: string) => Promise<string>
-  /** Builds summary.md from every checklist report. */
+  /** Builds summary.md from the open-ended report and every checklist report. */
   summarize: (reports: string) => Promise<string>
   progress?: (message: string) => void
 }
@@ -39,12 +44,16 @@ export interface ChecklistAuditIO {
 export interface ChecklistAuditResult {
   done: string[]
   failed: { checklist: string, error: string }[]
-  /** Set only when every checklist of the job has a report and summary.md was written. */
+  /** Set only when every pass of the job has a report and summary.md was written. */
   summaryPath?: string
 }
 
 export const runFolder = (job: ChecklistAuditJob): string => `audit_reports/${job.contract}/${job.run}`
-export const reportPath = (job: ChecklistAuditJob, checklist: string): string => `${runFolder(job)}/${checklist}_security_audit_report.md`
+// The open-ended report is named apart so the modal's resume count stays a count of checklist reports.
+export const reportPath = (job: ChecklistAuditJob, pass: string): string =>
+  `${runFolder(job)}/${pass === OPEN_ENDED_PASS ? 'open_ended_audit_report.md' : `${pass}_security_audit_report.md`}`
+/** Every pass of a run: the open-ended one, then the checklists. */
+export const auditPasses = (job: ChecklistAuditJob): string[] => [OPEN_ENDED_PASS, ...job.checklists.filter(c => c !== OPEN_ENDED_PASS)]
 export const summaryPath = (job: ChecklistAuditJob): string => `${runFolder(job)}/summary.md`
 /** The job saved in its run folder, so retry and audience buttons still work after a reload. */
 export const jobPath = (job: Pick<ChecklistAuditJob, 'contract' | 'run'>): string => `${runFolder(job as ChecklistAuditJob)}/audit-job.json`
@@ -86,7 +95,7 @@ export function splitChecklistItems(markdown: string, size = CHECKLIST_BATCH_SIZ
 }
 
 const checklistTask = (checklist: string, items: string[], partial: boolean): string =>
-  `CHECKLIST: ${checklist}` + (partial ? ' (one part of a larger checklist; answer only the items below)' : '') +
+  `${CHECKLIST_PASS_TASK}\n\nCHECKLIST: ${checklist}` + (partial ? ' (one part of a larger checklist; answer only the items below)' : '') +
   `\n\n${items.join('---\n')}`
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e)) || 'unknown error'
@@ -99,13 +108,14 @@ async function pool<T>(items: T[], size: number, run: (item: T) => Promise<void>
 }
 
 /**
- * Audit `only` (default: every checklist of the job) and write summary.md once
- * all of the job's reports exist. A checklist whose report is already on disk
+ * Audit `only` (default: the open-ended pass and every checklist of the job)
+ * and write summary.md once all of the job's reports exist. A checklist whose report is already on disk
  * is skipped, so a resumed or retried run only redoes what is missing.
  */
 export async function runChecklistAudit(job: ChecklistAuditJob, io: ChecklistAuditIO, only?: string[]): Promise<ChecklistAuditResult> {
   const result: ChecklistAuditResult = { done: [], failed: []}
-  const targets = only ? job.checklists.filter(c => only.includes(c)) : job.checklists
+  const passes = auditPasses(job)
+  const targets = only ? passes.filter(c => only.includes(c)) : passes
   await io.writeFile(jobPath(job), JSON.stringify(job, null, 2))
   const pending: string[] = []
   for (const checklist of targets) {
@@ -127,34 +137,57 @@ export async function runChecklistAudit(job: ChecklistAuditJob, io: ChecklistAud
     }
   }
 
+  /** The open-ended pass is one call over the whole contract: there are no items to split. */
+  const auditOpenEnded = async (): Promise<string[]> => {
+    const body = (await io.audit(OPEN_ENDED_PASS_TASK))?.trim()
+    if (!body) throw new Error('empty answer')
+    return [body]
+  }
+
+  // Set by the first credit, auth or abort error: the passes not started yet are skipped, not called.
+  let stopped: string | null = null
+
   const auditOne = async (checklist: string) => {
+    if (stopped) {
+      result.failed.push({ checklist, error: `not started: ${stopped}` })
+      return
+    }
     try {
-      const batches = splitChecklistItems(await io.readFile(`${job.checklistDir}/${checklist}.md`))
       const parts: string[] = []
-      for (const batch of batches) parts.push(...await auditItems(checklist, batch, batches.length > 1))
-      const header = `# Security Audit Report — ${checklist}\n\n` + (job.model ? `Model: ${job.model}\n\n` : '') +
+      if (checklist === OPEN_ENDED_PASS) parts.push(...await auditOpenEnded())
+      else {
+        const batches = splitChecklistItems(await io.readFile(`${job.checklistDir}/${checklist}.md`))
+        for (const batch of batches) parts.push(...await auditItems(checklist, batch, batches.length > 1))
+      }
+      const title = checklist === OPEN_ENDED_PASS ? 'Open-ended pass' : checklist
+      const header = `# Security Audit Report — ${title}\n\n` + (job.model ? `Model: ${job.model}\n\n` : '') +
         `Contract: ${job.contract} (${job.file})\n\n`
       const path = reportPath(job, checklist)
       await io.writeFile(path, header + parts.join('\n\n'))
       if (!(await io.exists(path))) throw new Error('the report was not found on disk after writing it')
       result.done.push(checklist)
-      io.progress?.(`Wrote \`${path}\` (${result.done.length} of ${job.checklists.length}).`)
+      io.progress?.(`Wrote \`${path}\` (${result.done.length} of ${passes.length}).`)
     } catch (e) {
       result.failed.push({ checklist, error: errorText(e) })
-      io.progress?.(`Checklist \`${checklist}\` failed: ${errorText(e)}`)
+      if ((e as any)?.fatal && !stopped) {
+        stopped = errorText(e)
+        io.progress?.(`Stopping the audit: ${stopped}`)
+      } else if (!(e as any)?.fatal) io.progress?.(`Checklist \`${checklist}\` failed: ${errorText(e)}`)
     }
   }
 
   // The first call alone writes the provider's prompt cache for the shared
-  // contract prefix; the parallel ones after it read from that cache.
-  if (pending.length) await auditOne(pending[0])
-  await pool(pending.slice(1), CHECKLIST_AUDIT_CONCURRENCY, auditOne)
+  // contract prefix; the parallel ones after it read from that cache. The
+  // first one is a checklist so the long open-ended pass starts in the pool.
+  const warm = pending.find(c => c !== OPEN_ENDED_PASS) ?? pending[0]
+  if (warm) await auditOne(warm)
+  await pool(pending.filter(c => c !== warm), CHECKLIST_AUDIT_CONCURRENCY, auditOne)
 
-  for (const checklist of job.checklists) {
-    if (!(await io.exists(reportPath(job, checklist)))) return result
+  for (const pass of passes) {
+    if (!(await io.exists(reportPath(job, pass)))) return result
   }
   try {
-    const reports = await Promise.all(job.checklists.map(async c => `## ${c}\n\n${await io.readFile(reportPath(job, c))}`))
+    const reports = await Promise.all(passes.map(async c => `## ${reportPath(job, c)}\n\n${await io.readFile(reportPath(job, c))}`))
     const summary = (await io.summarize(reports.join('\n\n---\n\n')))?.trim()
     if (!summary) throw new Error('empty summary')
     const path = summaryPath(job)

@@ -11,7 +11,7 @@ import { aiErrorFromException, parseAIErrorEnvelope, isInsufficientCreditsError,
 import { runLightSecurityCheck, LIGHT_SECURITY_CHECK_DEFAULT_MODEL, type LightSecurityCheckOutcome, type LightSecurityCheckMode } from '@remix/remix-ai-core';
 import { buildAuditMatchSchema, buildAuditMatchPrompt, filterAuditMatches, parseLooseJson, AUDIT_CATEGORY_MATCH_PROMPT } from '@remix/remix-ai-core';
 import type { AuditMatchRequest, AuditMatchResult } from '@remix/remix-ai-core';
-import { runChecklistAudit, loadChecklistAuditJob, jobKey, runFolder, reportPath, summaryPath, HARNESS_ACTION_PREFIX, ContractSkeletonExtractor, SlitherHandler, mcpResultToString, CHECKLIST_PASS_PROMPT, AUDIT_SUMMARY_PROMPT, AUDIT_AUDIENCE_PROMPT } from '@remix/remix-ai-core';
+import { runChecklistAudit, loadChecklistAuditJob, jobKey, auditPasses, OPEN_ENDED_PASS, runFolder, reportPath, summaryPath, HARNESS_ACTION_PREFIX, ContractSkeletonExtractor, SlitherHandler, mcpResultToString, AUDIT_PASS_PROMPT, AUDIT_SUMMARY_PROMPT, AUDIT_AUDIENCE_PROMPT } from '@remix/remix-ai-core';
 import type { ChecklistAuditJob, ChecklistAuditResult } from '@remix/remix-ai-core';
 import { AUDIT_REPORT_AUDIENCES } from '@remix/remix-ai-core/audit-taxonomy';
 import axios from 'axios';
@@ -876,18 +876,28 @@ export class RemixAIPlugin extends Plugin {
     const say = (text: string, uiComponent?: any) =>
       this.call('remixaiassistant' as any, 'handleExternalMessage', text, uiComponent).catch(() => { /* assistant panel unavailable */ })
 
+    // A run in progress has no summary.md yet, so the modal offers to resume it;
+    // a second runner on the same folder would pay for every pass twice.
+    if (this.runningAudits.has(key)) {
+      void say(`The audit in \`${runFolder(job)}/\` is still running. Its progress and result will appear here.`)
+      return null
+    }
+    this.runningAudits.add(key)
+
     const result = await this.withAssistantGate(Features.AI_AUDITOR, async () => {
       const context = await this.checklistAuditContext(job)
       const n = only ? only.length : job.checklists.length
-      void say(`Auditing \`${job.contract}\` against ${n} checklist${n === 1 ? '' : 's'}, one pass each, into \`${runFolder(job)}/\`...`)
+      void say(only
+        ? `Re-running ${only.join(', ')} for \`${job.contract}\` in \`${runFolder(job)}/\`...`
+        : `Auditing \`${job.contract}\`: an open-ended pass plus ${n} checklist${n === 1 ? '' : 's'}, one pass each, into \`${runFolder(job)}/\`...`)
       return runChecklistAudit(job, {
         readFile: path => this.call('fileManager', 'readFile', path),
         writeFile: async (path, content) => { await this.call('fileManager', 'writeFile', path, content) },
         exists: path => this.call('fileManager', 'exists', path),
-        audit: task => this.auditInference(CHECKLIST_PASS_PROMPT, context, task).catch(e => {
+        audit: task => this.auditInference(AUDIT_PASS_PROMPT, context, task).catch(e => {
           // Fewer items will not fix these, so the runner must not split on them.
           const status = e?.status ?? e?.response?.status
-          if (isInsufficientCreditsError(this.toAIError(e)) || status === 401 || status === 403 || e?.name === 'AbortError') e.fatal = true
+          if (e && typeof e === 'object' && (isInsufficientCreditsError(this.toAIError(e)) || status === 401 || status === 403 || e.name === 'AbortError')) e.fatal = true
           throw e
         }),
         summarize: reports => this.auditInference(AUDIT_SUMMARY_PROMPT, `CONTRACT: ${job.contract} (${job.file})`, reports),
@@ -896,7 +906,7 @@ export class RemixAIPlugin extends Plugin {
     }).catch(e => {
       void say(`The audit of \`${job.contract}\` could not run: ${e?.message || e}`)
       return null
-    })
+    }).finally(() => this.runningAudits.delete(key))
     if (!result) return null
 
     if (result.summaryPath) {
@@ -917,17 +927,22 @@ export class RemixAIPlugin extends Plugin {
           type: 'stack',
           direction: 'column',
           gap: 1,
-          children: result.failed.map(f => ({
-            type: 'button',
-            style: 'primary',
-            label: f.checklist === 'summary' ? 'Retry the summary' : `Retry ${f.checklist}`,
-            action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'retry', key, checklist: f.checklist })
-          }))
+          // A stopped run (credits, auth) gets one button: the run skips every pass already reported.
+          children: result.failed.some(f => f.error.startsWith('not started:'))
+            ? [{ type: 'button', style: 'primary', label: `Retry the ${result.failed.length} remaining passes`, action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'retry', key }) }]
+            : result.failed.map(f => ({
+              type: 'button',
+              style: 'primary',
+              label: f.checklist === 'summary' ? 'Retry the summary' : f.checklist === OPEN_ENDED_PASS ? 'Retry the open-ended pass' : `Retry ${f.checklist}`,
+              action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'retry', key, checklist: f.checklist })
+            }))
         }
       })
     }
     return result
   }
+
+  private runningAudits = new Set<string>()
 
   /** A click on a retry button or the audience picker posted by run_checklist_audit. */
   async checklistAuditAction(action: string, data?: Record<string, any>): Promise<void> {
@@ -942,8 +957,8 @@ export class RemixAIPlugin extends Plugin {
       void this.call('remixaiassistant' as any, 'handleExternalMessage', `That audit run is no longer in the workspace (\`audit_reports/${parsed?.key}\`), so it cannot be continued.`).catch(() => { /* panel unavailable */ })
       return
     }
-    if (parsed.op === 'retry' && parsed.checklist) {
-      await this.run_checklist_audit(job, [parsed.checklist])
+    if (parsed.op === 'retry') {
+      await this.run_checklist_audit(job, parsed.checklist ? [parsed.checklist] : undefined)
     } else if (parsed.op === 'audience') {
       const audience = AUDIT_REPORT_AUDIENCES.find(a => a.slug === data?.audience)
       if (audience) await this.writeAuditAudience(job, audience)
@@ -980,7 +995,7 @@ export class RemixAIPlugin extends Plugin {
     const say = (text: string) => this.call('remixaiassistant' as any, 'handleExternalMessage', text).catch(() => { /* panel unavailable */ })
     const path = `${runFolder(job)}/summary_${audience.slug}.md`
     await this.withAssistantGate(Features.AI_AUDITOR, async () => {
-      const reports = await Promise.all([summaryPath(job), ...job.checklists.map(c => reportPath(job, c))]
+      const reports = await Promise.all([summaryPath(job), ...auditPasses(job).map(c => reportPath(job, c))]
         .map(async p => `## ${p}\n\n${await this.call('fileManager', 'readFile', p)}`))
       const text = (await this.auditInference(AUDIT_AUDIENCE_PROMPT, reports.join('\n\n---\n\n'), `Write the version for: ${audience.label}`))?.trim()
       if (!text) throw new Error('empty answer')

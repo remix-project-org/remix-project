@@ -8,6 +8,7 @@ import {
   computeLoadedCategories,
   latestRunFolder,
   unfinishedRunProgress,
+  newRunId,
   AuditMatch,
   AuditMatchResult
 } from '@remix/remix-ai-core/audit-taxonomy'
@@ -626,12 +627,6 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
       return
     }
     setWizardStep('confirm')
-  }
-
-  const newRunId = (): string => {
-    const now = new Date()
-    const pad = (n: number) => String(n).padStart(2, '0')
-    return `run-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
   }
 
   const handleConfirmChecklist = async () => {

@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 //@ts-ignore
 import '../css/remix-ai-assistant.css'
 
-import { ChatCommandParser, GenerationParams, ChatHistory, HandleStreamResponse, AIModel, ANONYMOUS_FALLBACK_MODELS, remixAILogger, modelKey, parseModelKey, findModel, applyByokKeyPolicy, BYOK_API_KEY_SETTINGS, modelTransportProvider, onApiKeysChange, isAutoModelId, isCheapModel, modelSupportsVision, describeCaptureError, type ChatAttachment, type ModelTransport } from '@remix/remix-ai-core'
+import { ChatCommandParser, GenerationParams, ChatHistory, HandleStreamResponse, AIModel, ANONYMOUS_FALLBACK_MODELS, remixAILogger, modelKey, parseModelKey, findModel, applyByokKeyPolicy, BYOK_API_KEY_SETTINGS, modelTransportProvider, onApiKeysChange, isAutoModelId, isCheapModel, modelSupportsVision, describeCaptureError, HARNESS_ACTION_PREFIX, type ChatAttachment, type ModelTransport } from '@remix/remix-ai-core'
 import { ToolApprovalRequest, ApiKeyErrorEvent, SCREEN_CAPTURE_SETTING, type ApprovalScope, AIFileChange, AIFileChangeRecord, type ToolStep } from '@remix/remix-ai-core'
 import { ScreenCaptureConsentCard } from './ScreenCaptureConsentCard'
 import { isFrontierModelId, isHighCostModelId, isSubstituteModel } from '@remix/remix-ai-core/model-tiers'
@@ -1533,6 +1533,9 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
         remixAILogger.warn('[render_ui] received invalid UI payload — root node type missing or unrecognised, ignoring', payload)
         return
       }
+      // Harness cards (audit retry, audience picker) answer to the harness, not to the
+      // model, so a new model picker must not retire them.
+      const retire = (m: ChatMessage) => m.uiComponent && !m.uiComponentStale && !JSON.stringify(m.uiComponent.tree ?? {}).includes(HARNESS_ACTION_PREFIX)
       const activeId = streamingAssistantIdRef.current
       if (activeId) {
         // Attach to the message that is currently streaming, and retire any
@@ -1541,7 +1544,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
         // exchange it has already moved past.
         setMessages(prev => prev.map(m => {
           if (m.id === activeId) return { ...m, uiComponent: payload, uiComponentStale: false }
-          return m.uiComponent && !m.uiComponentStale ? { ...m, uiComponentStale: true } : m
+          return retire(m) ? { ...m, uiComponentStale: true } : m
         }))
         return
       }
@@ -1550,7 +1553,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
       const uiMsgId = crypto.randomUUID()
       streamingAssistantIdRef.current = uiMsgId
       setMessages(prev => [
-        ...prev.map(m => m.uiComponent && !m.uiComponentStale ? { ...m, uiComponentStale: true } : m),
+        ...prev.map(m => retire(m) ? { ...m, uiComponentStale: true } : m),
         {
           id: uiMsgId,
           role: 'assistant' as const,
