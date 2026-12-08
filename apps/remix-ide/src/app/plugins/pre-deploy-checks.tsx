@@ -630,7 +630,7 @@ export class PreDeployChecksPlugin extends ViewPlugin implements CheckHost {
     const hasAuditor = await this.call('assistantState', 'hasFeature', 'ai:auditor').catch(() => false)
     // Subscribers get the full audit (AI match, then the harness), the same flow as every other audit button.
     if (hasAuditor) {
-      await this.call('checklistexplorermodal' as any, 'openAudit')
+      await this.call('checklistexplorermodal' as any, 'openAudit', file)
       return
     }
     const upsell = hasAuditor ? '' : ' At the end, mention that a more thorough and complete security audit with deeper analysis and detailed reporting is available in the Remix Pro plan.'

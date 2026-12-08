@@ -422,7 +422,7 @@ For Inline mode, preserve the existing /frontend overwrite confirmation flow.`
       return
     }
     try {
-      await plugin.call('checklistexplorermodal' as any, 'openAudit')
+      await plugin.call('checklistexplorermodal' as any, 'openAudit', currentFilePath)
     } catch (err) {
       console.error('Security audit failed:', err)
     }

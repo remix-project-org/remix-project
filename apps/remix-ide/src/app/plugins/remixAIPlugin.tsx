@@ -6,14 +6,14 @@ import { CodeCompletionAgent, ContractAgent, workspaceAgent, IContextType, mcpDe
 import { MCPInferencer, DeepAgentInferencer, onApiKeysChange, DeepAgentErrorType } from '@remix/remix-ai-core';
 import { IMCPServer, IMCPConnectionStatus } from '@remix/remix-ai-core';
 import { RemixMCPServer, createRemixMCPServer } from '@remix/remix-ai-core';
-import { AIModel, isBedrockModel, BEDROCK_API_KEY_SETTING, findModel } from '@remix/remix-ai-core';
+import { AIModel, isBedrockModel, BEDROCK_API_KEY_SETTING } from '@remix/remix-ai-core';
 import { aiErrorFromException, parseAIErrorEnvelope, isInsufficientCreditsError, type AIError } from '@remix/remix-ai-core';
 import { runLightSecurityCheck, LIGHT_SECURITY_CHECK_DEFAULT_MODEL, type LightSecurityCheckOutcome, type LightSecurityCheckMode } from '@remix/remix-ai-core';
 import { buildAuditMatchSchema, buildAuditMatchPrompt, filterAuditMatches, parseLooseJson, AUDIT_CATEGORY_MATCH_PROMPT } from '@remix/remix-ai-core';
 import type { AuditMatchRequest, AuditMatchResult } from '@remix/remix-ai-core';
 import { runChecklistAudit, loadChecklistAuditJob, jobKey, auditPasses, OPEN_ENDED_PASS, runFolder, reportPath, summaryPath, HARNESS_ACTION_PREFIX, ContractSkeletonExtractor, runSlitherScan, AUDIT_PASS_PROMPT, AUDIT_SUMMARY_PROMPT, AUDIT_AUDIENCE_PROMPT } from '@remix/remix-ai-core';
 import type { ChecklistAuditJob, ChecklistAuditResult } from '@remix/remix-ai-core';
-import { AUDIT_REPORT_AUDIENCES } from '@remix/remix-ai-core/audit-taxonomy';
+import { AUDIT_REPORT_AUDIENCES, resolveAuditModel } from '@remix/remix-ai-core/audit-taxonomy';
 import { isDependencyPath } from '@remix/remix-ai-core/slither';
 import axios from 'axios';
 import { endpointUrls } from "@remix-endpoints-helper"
@@ -898,7 +898,11 @@ export class RemixAIPlugin extends Plugin {
         audit: task => this.auditInference(AUDIT_PASS_PROMPT, context, task, job).catch(e => {
           // Fewer items will not fix these, so the runner must not split on them.
           const status = e?.status ?? e?.response?.status
-          if (e && typeof e === 'object' && (isInsufficientCreditsError(this.toAIError(e)) || status === 401 || status === 403 || e.name === 'AbortError')) e.fatal = true
+          if (e && typeof e === 'object' && (isInsufficientCreditsError(this.toAIError(e)) || status === 401 || status === 403 || e.name === 'AbortError')) {
+            e.fatal = true
+            // Passes catch their own errors, so report the stopping one: an outage then greys the model out in the pickers.
+            void this.call('assistantState' as any, 'reportError', this.toAIError(e)).catch(() => { /* noop */ })
+          }
           throw e
         }),
         summarize: reports => this.auditInference(AUDIT_SUMMARY_PROMPT, `CONTRACT: ${job.contract} (${job.file})`, reports, job),
@@ -1033,11 +1037,20 @@ export class RemixAIPlugin extends Plugin {
   private async auditModelSelection(job: ChecklistAuditJob) {
     if (!job.model || !job.modelProvider || job.modelProvider === 'ollama') return undefined
     const models: AIModel[] = await this.call('assistantState' as any, 'getAvailableModels').catch(() => [])
-    const model = findModel(models, job.model, job.modelProvider)
-    if (!model) return undefined
-    if (model.available === false) throw Object.assign(new Error(`${model.displayName || model.id} is not available on your plan. Pick another model in the audit window.`), { fatal: true })
-    return { provider: model.provider, modelId: model.id, routeProvider: model.routeProvider }
+    const found = resolveAuditModel(models, job.model, job.modelProvider)
+    if (found.kind === 'unavailable') throw Object.assign(new Error(found.message), { fatal: true })
+    if (found.kind === 'missing') {
+      // Say it once per run, so a renamed model never audits on the chat model unnoticed.
+      if (!this.auditModelWarned.has(jobKey(job))) {
+        this.auditModelWarned.add(jobKey(job))
+        void this.call('remixaiassistant' as any, 'handleExternalMessage', `The audit model \`${job.model}\` is no longer in the model list, so this audit runs on the chat model. Pick another model in the audit window.`).catch(() => { /* panel unavailable */ })
+      }
+      return undefined
+    }
+    return { provider: found.model.provider, modelId: found.model.id, routeProvider: found.model.routeProvider }
   }
+
+  private auditModelWarned = new Set<string>()
 
   async code_generation(prompt: string, params: IParams=CompletionParams): Promise<any> {
     return this.withAssistantGate(this.getSelectedModelRequiredFeature(), async () => {

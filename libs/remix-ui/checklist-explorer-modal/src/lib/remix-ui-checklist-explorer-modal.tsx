@@ -165,11 +165,17 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
       if (typeof file === 'string' && file.endsWith('.sol') && !ordered.includes(file)) ordered.push(file)
     }
 
-    // The file in focus, when it is a Solidity file, becomes the default target.
+    // The file the audit was asked for (a light check, the paste guard) wins;
+    // otherwise the file in focus, when it is a Solidity file, is the default target.
     let currentFile = ''
+    const requested = (plugin as any).auditTarget
+    if (typeof requested === 'string' && requested.endsWith('.sol')) {
+      currentFile = requested
+      push(requested)
+    }
     try {
       const focused = await plugin.call('fileManager', 'getCurrentFile')
-      if (typeof focused === 'string' && focused.endsWith('.sol')) currentFile = focused
+      if (!currentFile && typeof focused === 'string' && focused.endsWith('.sol')) currentFile = focused
       push(focused)
     } catch (e) { /* nothing in focus */ }
     try { Object.keys(await plugin.call('fileManager', 'getOpenedFiles') || {}).forEach(push) } catch (e) { /* none open */ }

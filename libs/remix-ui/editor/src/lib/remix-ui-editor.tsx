@@ -1729,7 +1729,7 @@ For Inline mode, preserve the existing /frontend overwrite confirmation flow.`
       }
       // Subscribers get the full audit (AI match, then the harness), the same flow as every other audit button.
       if (hasAuditorPermission) {
-        await (props.plugin as any).call('checklistexplorermodal', 'openAudit')
+        await (props.plugin as any).call('checklistexplorermodal', 'openAudit', currentFile)
         trackMatomoEvent<AIEvent>({ category: 'ai', action: 'remixAI', name: 'security_audit', isClick: true })
         return
       }
