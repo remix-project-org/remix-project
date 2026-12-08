@@ -1,6 +1,14 @@
 'use strict'
 
 import { CompilerInput, Source, CompilerInputOptions, Language } from './types'
+
+const DEFAULT_OUTPUT_SELECTION: CompilerInput['settings']['outputSelection'] = {
+  '*': {
+    '': ['ast'],
+    '*': ['abi', 'metadata', 'devdoc', 'userdoc', 'storageLayout', 'evm.legacyAssembly', 'evm.bytecode', 'evm.deployedBytecode', 'evm.methodIdentifiers', 'evm.gasEstimates', 'evm.assembly']
+  }
+}
+
 export default (sources: Source, opts: CompilerInputOptions): string => {
   const o: CompilerInput = {
     language: 'Solidity',
@@ -11,12 +19,7 @@ export default (sources: Source, opts: CompilerInputOptions): string => {
         runs: opts.runs > -1 ? opts.runs : 200
       },
       libraries: opts.libraries,
-      outputSelection: {
-        '*': {
-          '': ['ast'],
-          '*': ['abi', 'metadata', 'devdoc', 'userdoc', 'storageLayout', 'evm.legacyAssembly', 'evm.bytecode', 'evm.deployedBytecode', 'evm.methodIdentifiers', 'evm.gasEstimates', 'evm.assembly']
-        }
-      },
+      outputSelection: DEFAULT_OUTPUT_SELECTION,
       remappings: opts.remappings || [],
       viaIR: opts.viaIR ? opts.viaIR : undefined
     }
@@ -51,11 +54,17 @@ export function getValidLanguage (val: string): Language {
   return null
 }
 
-export function compilerInputForConfigFile(sources: Source, opts)
+/**
+ * Compiler input from a user's config file, plus remappings.txt. Builds a copy:
+ * the config is kept in compiler state and reused by every compile, so editing
+ * it in place made its remappings grow on each run. A config without
+ * outputSelection gets Remix's default, or solc compiles and returns no contracts.
+ */
+export function compilerInputForConfigFile(sources: Source, opts, remappings: string[] = []): string
 {
-  opts.sources = sources
-  if (opts.language === 'Yul' && opts.settings && opts.settings.remappings) {
-    delete opts.settings.remappings
-  }
-  return JSON.stringify(opts)
+  const settings = { ...(opts.settings || {}) }
+  if (!settings.outputSelection) settings.outputSelection = DEFAULT_OUTPUT_SELECTION
+  if (opts.language === 'Yul') delete settings.remappings
+  else if (remappings.length) settings.remappings = Array.from(new Set([...(settings.remappings || []), ...remappings]))
+  return JSON.stringify({ ...opts, settings, sources })
 }

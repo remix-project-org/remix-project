@@ -12,11 +12,12 @@ import {
 import { Plugin } from '@remixproject/engine';
 import { CompilerAbstract } from "@remix-project/remix-solidity";
 import { newRunId } from '../../helpers/auditTaxonomy';
+import { relativeImports, runSlitherService, slitherBrief } from '../../helpers/slither';
 import type { ChecklistAuditJob } from '../../helpers/checklistAudit';
 
 export class SlitherHandler extends BaseToolHandler {
   name = 'slither_scan';
-  description = 'Scan Solidity smart contracts for security vulnerabilities and code quality issues using Slither';
+  description = 'Scan a compiled Solidity file with Slither. Returns the in-scope findings, most severe first. Runs on the compiled sources with imports made relative; a repo slither.config.json, remappings and foundry.toml are not used.';
   inputSchema = {
     type: 'object',
     properties: {
@@ -49,51 +50,36 @@ export class SlitherHandler extends BaseToolHandler {
   }
 
   async execute(args: { filePath: string }, plugin: Plugin): Promise<IMCPToolResult> {
-    try {
-      // Check if file exists
-      const exists = await plugin.call('fileManager', 'exists', args.filePath);
-      if (!exists) {
-        return this.createErrorResult(`File not found: ${args.filePath}`);
-      }
+    const scan = await runSlitherScan(plugin, args.filePath);
+    if (scan.ok === false) return this.createErrorResult(scan.error);
+    return this.createSuccessResult({ success: true, fileName: args.filePath, ...scan.brief });
+  }
+}
 
-      const compilationResult: CompilerAbstract = await plugin.call('compilerArtefacts' as any, 'getCompilerAbstract', args.filePath)
-      if (!compilationResult || !compilationResult.source || !compilationResult.source.sources) {
-        return this.createErrorResult('No compilation result available for the specified file path. Please compile the contract first.');
-      }
-
-      const compilerConfig = await plugin.call('solidity' as any , 'getCurrentCompilerConfig');
-
-      const flattened = await plugin.call('contractflattener', 'flattenContract', compilationResult.source, args.filePath, compilationResult.data, compilationResult.input, false);
-
-      // Call external Slither endpoint
-      const response = await fetch(endpointUrls.mcpCorsProxy + '/slither/analyze', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          sources: { [args.filePath]: { content: flattened } },
-          version: compilerConfig?.currentVersion
-        })
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const scanReport = await response.json();
-      const parsedScanReport = JSON.parse(scanReport.analysis);
-      const result = {
-        success: true,
-        fileName: args.filePath,
-        scanCompletedAt: new Date().toISOString(),
-        analysis_result: parsedScanReport
-      };
-      return this.createSuccessResult(result);
-
-    } catch (error) {
-      return this.createErrorResult(`Scan failed: ${error.message}`);
-    }
+/**
+ * Run Slither on a compiled file the way the pre-deploy checks do: every
+ * compiled source, imports made relative (the service builds under src/ with
+ * no remappings), and the answer parsed here into a short in-scope list. A
+ * build failure comes back as Slither's console log, which is turned into its
+ * first compiler error instead of a JSON parse error.
+ */
+export async function runSlitherScan(plugin: Plugin, filePath: string): Promise<{ ok: true, brief: ReturnType<typeof slitherBrief> } | { ok: false, error: string }> {
+  try {
+    if (!(await plugin.call('fileManager', 'exists', filePath))) return { ok: false, error: `File not found: ${filePath}` };
+    const compilation: CompilerAbstract = await plugin.call('compilerArtefacts' as any, 'getCompilerAbstract', filePath);
+    if (!compilation?.source?.sources) return { ok: false, error: 'No compilation result available for the specified file path. Please compile the contract first.' };
+    // The version this file was built with: with a compiler config file the
+    // compiler panel's current version can differ from it.
+    const version = compilation.languageversion || (await plugin.call('solidity' as any, 'getCurrentCompilerConfig'))?.currentVersion;
+    const report = await runSlitherService(
+      endpointUrls.mcpCorsProxy + '/slither/analyze',
+      relativeImports(compilation.source.sources, (compilation.data as any)?.sources),
+      version
+    );
+    if (!report?.success) return { ok: false, error: report?.error || 'Slither did not complete' };
+    return { ok: true, brief: slitherBrief(report) };
+  } catch (error) {
+    return { ok: false, error: `Slither service unavailable: ${error.message}` };
   }
 }
 
@@ -174,7 +160,7 @@ export function createCodeAnalysisTools(): RemixToolDefinition[] {
   return [
     {
       name: 'slither_scan',
-      description: `Scan Solidity smart contracts for security vulnerabilities and code quality issues using Slither.`,
+      description: new SlitherHandler().description,
       inputSchema: new SlitherHandler().inputSchema,
       category: ToolCategory.ANALYSIS,
       permissions: ['slither:scan', 'file:read'],

@@ -11,9 +11,10 @@ import { aiErrorFromException, parseAIErrorEnvelope, isInsufficientCreditsError,
 import { runLightSecurityCheck, LIGHT_SECURITY_CHECK_DEFAULT_MODEL, type LightSecurityCheckOutcome, type LightSecurityCheckMode } from '@remix/remix-ai-core';
 import { buildAuditMatchSchema, buildAuditMatchPrompt, filterAuditMatches, parseLooseJson, AUDIT_CATEGORY_MATCH_PROMPT } from '@remix/remix-ai-core';
 import type { AuditMatchRequest, AuditMatchResult } from '@remix/remix-ai-core';
-import { runChecklistAudit, loadChecklistAuditJob, jobKey, auditPasses, OPEN_ENDED_PASS, runFolder, reportPath, summaryPath, HARNESS_ACTION_PREFIX, ContractSkeletonExtractor, SlitherHandler, mcpResultToString, AUDIT_PASS_PROMPT, AUDIT_SUMMARY_PROMPT, AUDIT_AUDIENCE_PROMPT } from '@remix/remix-ai-core';
+import { runChecklistAudit, loadChecklistAuditJob, jobKey, auditPasses, OPEN_ENDED_PASS, runFolder, reportPath, summaryPath, HARNESS_ACTION_PREFIX, ContractSkeletonExtractor, runSlitherScan, AUDIT_PASS_PROMPT, AUDIT_SUMMARY_PROMPT, AUDIT_AUDIENCE_PROMPT } from '@remix/remix-ai-core';
 import type { ChecklistAuditJob, ChecklistAuditResult } from '@remix/remix-ai-core';
 import { AUDIT_REPORT_AUDIENCES } from '@remix/remix-ai-core/audit-taxonomy';
+import { isDependencyPath } from '@remix/remix-ai-core/slither';
 import axios from 'axios';
 import { endpointUrls } from "@remix-endpoints-helper"
 import { Registry } from '@remix-project/remix-lib'
@@ -975,18 +976,29 @@ export class RemixAIPlugin extends Plugin {
     if (!sources[job.file]) sources = { ...sources, [job.file]: { content: await this.call('fileManager', 'readFile', job.file) } }
     // Package imports (OpenZeppelin & co.) go in as declarations only; the audited file and workspace imports stay whole.
     // shortcut: a package is recognised by its path; upgrade if bodies of package code ever matter to a checklist.
-    const isPackage = (path: string) => /^(@|npm:|https?:|github\.com\/)|(^|\/)(\.deps|node_modules)\//.test(path)
     const code = Object.entries(sources).map(([path, s]) => {
       const content = s?.content ?? ''
       if (path === job.file) return `### ${path} (under audit)\n\`\`\`solidity\n${content}\n\`\`\``
-      if (!isPackage(path)) return `### ${path} (import)\n\`\`\`solidity\n${content}\n\`\`\``
+      if (!isDependencyPath(path)) return `### ${path} (import)\n\`\`\`solidity\n${content}\n\`\`\``
       return `### ${path} (package import, declarations only)\n\`\`\`solidity\n${ContractSkeletonExtractor.skeletonToString(ContractSkeletonExtractor.extractSkeleton(content))}\n\`\`\``
     }).join('\n\n')
 
     let slither = `Not run: the contract did not compile (${job.compileError}).`
     if (!job.compileError) {
-      const scan = await new SlitherHandler().execute({ filePath: job.file }, this as any).catch((e: any) => ({ isError: true, content: [{ type: 'text', text: e?.message }]} as any))
-      slither = mcpResultToString(scan)
+      const scan = await runSlitherScan(this as any, job.file)
+      if (scan.ok === false) {
+        slither = `Slither failed: ${scan.error}`
+        void this.call('remixaiassistant' as any, 'handleExternalMessage',
+          `⚠️ Slither failed on \`${job.file}\`: ${scan.error}\n\nThe audit continues without static analysis. Remix runs Slither on the compiled sources with imports made relative; it does not use the repo's slither.config.json, remappings or foundry.toml.`
+        ).catch(() => { /* panel unavailable */ })
+      } else {
+        const { findings, dependencyCount, omitted } = scan.brief
+        slither = findings.length
+          ? findings.map(f => `- **${f.impact}** (confidence ${f.confidence}) \`${f.check}\`${f.location ? ` at ${f.location}` : ''}: ${f.description}`).join('\n')
+          : 'No findings in the project files.'
+        if (omitted) slither += `\n- ${omitted} lower-ranked findings not listed.`
+        if (dependencyCount) slither += `\n- ${dependencyCount} findings in imported packages not listed.`
+      }
     }
     return `CONTRACT: ${job.contract}\nFILE: ${job.file}\n\n## Source\n\n${code}\n\n## Slither results\n\n${slither}`
   }

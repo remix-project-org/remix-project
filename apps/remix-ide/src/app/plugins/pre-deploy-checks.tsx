@@ -5,12 +5,13 @@ import { PluginViewWrapper } from '@remix-ui/helper'
 import { endpointUrls } from '@remix-endpoints-helper'
 import { PreDeployChecksEvent, SecurityScanEvent, trackMatomoEvent } from '@remix-api'
 import {
-  PreDeployChecksUI, PreDeployChecksViewState, CheckStore, CheckHost, Compilation, CompilerSummary, FileCheckState, SlitherReport, parseSlitherAnalysis,
+  PreDeployChecksUI, PreDeployChecksViewState, CheckStore, CheckHost, Compilation, CompilerSummary, FileCheckState, SlitherReport,
   Finding, IgnoreReason, Range, CheckStepId, StepToggles, DEFAULT_TOGGLES, collectFindings, contentHash, compilerMessages, compilerSettingsKey,
   withIssueKeys, ownFindings, runPipeline, blockingFindings, buildReport, reportFileName, summarize, ChecksSummary,
   AnalysisEvent, recordManualAnalysis, recordManualFlatten, VerificationEvent, isRecordedDeployment, verificationStep,
   LightChecker, LightCheckRecord, LightCheckOutcome, LightCheckMode, PasteCheckResult, PasteGuardContext, PasteScan, scanAllowance, verdictFields, deployCheckFindings, aiFindings, getSettingsKey
 } from '@remix-ui/pre-deploy-checks'
+import { runSlitherService } from '@remix/remix-ai-core/slither'
 import * as packageJson from '../../../../../package.json'
 
 const profile = {
@@ -246,14 +247,7 @@ export class PreDeployChecksPlugin extends ViewPlugin implements CheckHost {
   }
 
   async runSlither (sources: Compilation['source']['sources'], version: string): Promise<SlitherReport> {
-    const response = await fetch(endpointUrls.mcpCorsProxy + '/slither/analyze', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sources, version })
-    })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    const { analysis } = await response.json()
-    return parseSlitherAnalysis(analysis)
+    return runSlitherService(endpointUrls.mcpCorsProxy + '/slither/analyze', sources, version)
   }
 
   // ---------------------------------------------------------------- events
