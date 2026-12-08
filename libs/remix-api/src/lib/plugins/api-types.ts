@@ -215,6 +215,9 @@ export interface AppConfig {
   /** Send visitors with an empty browser storage straight to `migration.to_domain`. */
   'migration.redirect_enabled'?: boolean
 
+  // System
+  'system.maintenance_mode'?: boolean
+
   // Settings
   'settings.account_management'?: boolean
 

@@ -39,6 +39,7 @@
   "remixApp.migrationBannerNewAction": "Still need your files from {fromDomain}?",
   "remixApp.migrationBannerPending": "Almost done. Let {fromDomain} know you've moved so it stops loading the old Remix.",
   "remixApp.migrationBannerPendingAction": "Finish up",
+  "remixApp.maintenanceBanner": "Remix is in maintenance mode. Login, plans, credits and RemixAI are temporarily unavailable. We expect to be fully operational in a few minutes.",
   "remixApp.aiWorkspaceGenerating": "Your workspace is being generated. Please wait while I generate the workspace for you. It won't be long.",
   "remixApp.closeNotification": "Close",
 

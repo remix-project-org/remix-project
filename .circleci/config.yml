@@ -303,7 +303,7 @@ jobs:
             - v1-deps-{{ checksum "yarn.lock" }}
       - run: yarn --version
       - run: yarn
-      - run: yarn build:libs
+      - run: NX_NO_CLOUD=true NX_DAEMON=false yarn build:libs
       - run: cd dist/libs/remix-tests && yarn
       - run: cd dist/libs/remix-tests && yarn add @remix-project/remix-url-resolver ../../libs/remix-url-resolver
       - run: cd dist/libs/remix-tests && yarn add @remix-project/remix-lib ../../libs/remix-lib
@@ -931,6 +931,16 @@ workflows:
     jobs:
       - deploy-build:
           script: "beta"
+  
+  deploy_live:
+    when: << pipeline.parameters.run_deploy_live >>
+    jobs:
+      - deploy-build:
+          name: deploy-live
+          script: "live"
+          filters:
+            branches:
+              only: remix_live
 
   playwright_tests:
     when: << pipeline.parameters.run_playwright_tests >>
