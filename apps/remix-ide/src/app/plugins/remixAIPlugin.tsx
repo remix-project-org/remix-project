@@ -11,7 +11,7 @@ import { aiErrorFromException, parseAIErrorEnvelope, isInsufficientCreditsError,
 import { runLightSecurityCheck, LIGHT_SECURITY_CHECK_DEFAULT_MODEL, type LightSecurityCheckOutcome, type LightSecurityCheckMode } from '@remix/remix-ai-core';
 import { buildAuditMatchSchema, buildAuditMatchPrompt, filterAuditMatches, parseLooseJson, AUDIT_CATEGORY_MATCH_PROMPT } from '@remix/remix-ai-core';
 import type { AuditMatchRequest, AuditMatchResult } from '@remix/remix-ai-core';
-import { runChecklistAudit, runFolder, reportPath, summaryPath, HARNESS_ACTION_PREFIX, SlitherHandler, mcpResultToString, CHECKLIST_PASS_PROMPT, AUDIT_SUMMARY_PROMPT, AUDIT_AUDIENCE_PROMPT } from '@remix/remix-ai-core';
+import { runChecklistAudit, loadChecklistAuditJob, jobKey, runFolder, reportPath, summaryPath, HARNESS_ACTION_PREFIX, ContractSkeletonExtractor, SlitherHandler, mcpResultToString, CHECKLIST_PASS_PROMPT, AUDIT_SUMMARY_PROMPT, AUDIT_AUDIENCE_PROMPT } from '@remix/remix-ai-core';
 import type { ChecklistAuditJob, ChecklistAuditResult } from '@remix/remix-ai-core';
 import { AUDIT_REPORT_AUDIENCES } from '@remix/remix-ai-core/audit-taxonomy';
 import axios from 'axios';
@@ -872,8 +872,7 @@ export class RemixAIPlugin extends Plugin {
    * re-audits just those checklists of a known job (a retry).
    */
   async run_checklist_audit(job: ChecklistAuditJob, only?: string[]): Promise<ChecklistAuditResult | null> {
-    const key = `${job.contract}/${job.run}`
-    this.checklistAuditJobs.set(key, job)
+    const key = jobKey(job)
     const say = (text: string, uiComponent?: any) =>
       this.call('remixaiassistant' as any, 'handleExternalMessage', text, uiComponent).catch(() => { /* assistant panel unavailable */ })
 
@@ -885,7 +884,12 @@ export class RemixAIPlugin extends Plugin {
         readFile: path => this.call('fileManager', 'readFile', path),
         writeFile: async (path, content) => { await this.call('fileManager', 'writeFile', path, content) },
         exists: path => this.call('fileManager', 'exists', path),
-        audit: task => this.auditInference(CHECKLIST_PASS_PROMPT, context, task),
+        audit: task => this.auditInference(CHECKLIST_PASS_PROMPT, context, task).catch(e => {
+          // Fewer items will not fix these, so the runner must not split on them.
+          const status = e?.status ?? e?.response?.status
+          if (isInsufficientCreditsError(this.toAIError(e)) || status === 401 || status === 403 || e?.name === 'AbortError') e.fatal = true
+          throw e
+        }),
         summarize: reports => this.auditInference(AUDIT_SUMMARY_PROMPT, `CONTRACT: ${job.contract} (${job.file})`, reports),
         progress: message => { void say(message) }
       }, only)
@@ -929,9 +933,15 @@ export class RemixAIPlugin extends Plugin {
   async checklistAuditAction(action: string, data?: Record<string, any>): Promise<void> {
     let parsed: { op?: string, key?: string, checklist?: string }
     try { parsed = JSON.parse(String(action).slice(HARNESS_ACTION_PREFIX.length)) } catch (e) { return }
-    // Only jobs this session started: a model-made button cannot invent one.
-    const job = this.checklistAuditJobs.get(parsed?.key)
-    if (!job) return
+    // The job comes from its run folder, never from the button itself.
+    const job = await loadChecklistAuditJob(parsed?.key, {
+      readFile: path => this.call('fileManager', 'readFile', path),
+      exists: path => this.call('fileManager', 'exists', path)
+    })
+    if (!job) {
+      void this.call('remixaiassistant' as any, 'handleExternalMessage', `That audit run is no longer in the workspace (\`audit_reports/${parsed?.key}\`), so it cannot be continued.`).catch(() => { /* panel unavailable */ })
+      return
+    }
     if (parsed.op === 'retry' && parsed.checklist) {
       await this.run_checklist_audit(job, [parsed.checklist])
     } else if (parsed.op === 'audience') {
@@ -939,8 +949,6 @@ export class RemixAIPlugin extends Plugin {
       if (audience) await this.writeAuditAudience(job, audience)
     }
   }
-
-  private checklistAuditJobs = new Map<string, ChecklistAuditJob>()
 
   /** The prefix every pass shares: the contract with its imports, then Slither. */
   private async checklistAuditContext(job: ChecklistAuditJob): Promise<string> {
@@ -950,9 +958,15 @@ export class RemixAIPlugin extends Plugin {
       sources = abstract?.source?.sources || {}
     } catch (e) { /* not compiled — the file alone below */ }
     if (!sources[job.file]) sources = { ...sources, [job.file]: { content: await this.call('fileManager', 'readFile', job.file) } }
-    const code = Object.entries(sources)
-      .map(([path, s]) => `### ${path}${path === job.file ? ' (under audit)' : ' (import)'}\n\`\`\`solidity\n${s?.content ?? ''}\n\`\`\``)
-      .join('\n\n')
+    // Package imports (OpenZeppelin & co.) go in as declarations only; the audited file and workspace imports stay whole.
+    // shortcut: a package is recognised by its path; upgrade if bodies of package code ever matter to a checklist.
+    const isPackage = (path: string) => /^(@|npm:|https?:|github\.com\/)|(^|\/)(\.deps|node_modules)\//.test(path)
+    const code = Object.entries(sources).map(([path, s]) => {
+      const content = s?.content ?? ''
+      if (path === job.file) return `### ${path} (under audit)\n\`\`\`solidity\n${content}\n\`\`\``
+      if (!isPackage(path)) return `### ${path} (import)\n\`\`\`solidity\n${content}\n\`\`\``
+      return `### ${path} (package import, declarations only)\n\`\`\`solidity\n${ContractSkeletonExtractor.skeletonToString(ContractSkeletonExtractor.extractSkeleton(content))}\n\`\`\``
+    }).join('\n\n')
 
     let slither = `Not run: the contract did not compile (${job.compileError}).`
     if (!job.compileError) {
