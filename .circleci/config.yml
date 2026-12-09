@@ -292,7 +292,7 @@ jobs:
       - run: yarn nx graph --file=./projects.json
       - run:
           name: Remix Libs Linting
-          command: node ./apps/remix-ide/ci/lint-targets.js
+          command: NX_NO_CLOUD=true NX_DAEMON=false node ./apps/remix-ide/ci/lint-targets.js
 
   remix-libs:
     docker:
@@ -314,7 +314,7 @@ jobs:
       - run: cd dist/libs/remix-tests && yarn add @remix-project/remix-simulator ../../libs/remix-simulator
       - run: cd dist/libs/remix-tests && ./bin/remix-tests ./../../../libs/remix-tests/tests/examples_0/assert_ok_test.sol
       - run: node dist/libs/remix-tests/bin/remix-tests ./libs/remix-tests/tests/examples_0/assert_ok_test.sol
-      - run: yarn run test:libs
+      - run: NX_NO_CLOUD=true NX_DAEMON=false yarn run test:libs
 
   check-flaky-or-pr-tests:
     docker:
