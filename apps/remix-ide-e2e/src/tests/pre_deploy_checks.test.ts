@@ -6,10 +6,17 @@ const status = (kind: string) => `*[data-id="preDeployChecks-status"][data-kind=
 const checksLine = (kind: string) => `*[data-id="udappChecksStatus"][data-kind="${kind}"]`
 const firstHigh = '*[data-id^="preDeployChecks-issue-"][data-severity="high"]'
 
+const poolApiKey = process.env.E2E_POOL_API_KEY || ''
+
 module.exports = {
   '@disabled': true,
   before: function (browser: NightwatchBrowser, done: VoidFunction) {
-    init(browser, done)
+    if (!poolApiKey) {
+      console.error('[QuickDappV2] E2E_POOL_API_KEY not set — cannot run pool test')
+      return done()
+    }
+    const url = `http://127.0.0.1:8080#e2e_pool_key=${poolApiKey}&e2e_feature_groups=e2e-unlimited-quota`
+    init(browser, done, url, true)
   },
 
   '@sources': function () {
