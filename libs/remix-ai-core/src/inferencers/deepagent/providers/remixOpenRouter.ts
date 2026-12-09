@@ -2,7 +2,6 @@ import { ChatOpenRouter } from '@langchain/openrouter'
 import { getLangfuseUserId } from '../../../helpers/langfuse'
 import { getRemixAuthHeader } from '../../auth'
 import { getCurrentSessionId } from '../helpers/runContext'
-import { reportResolvedModel } from '../helpers/resolvedModel'
 import { remixAILogger } from '../../../helpers/logger'
 
 type HeaderMap = Record<string, string>
@@ -14,7 +13,7 @@ const buildOpenRouterHeaders = (ChatOpenRouter.prototype as any).buildHeaders as
  * Read the served model out of the first SSE frames without disturbing the
  * stream LangChain consumes.
  */
-const sniffModel = async (stream: ReadableStream<Uint8Array>): Promise<void> => {
+const sniffModel = async (stream: ReadableStream<Uint8Array>, report: (model: string) => void): Promise<void> => {
   const reader = stream.getReader()
   const decoder = new TextDecoder()
   let buffered = ''
@@ -26,7 +25,7 @@ const sniffModel = async (stream: ReadableStream<Uint8Array>): Promise<void> => 
       buffered += decoder.decode(value, { stream: true })
       const match = buffered.match(/"model"\s*:\s*"([^"]+)"/)
       if (match) {
-        reportResolvedModel(match[1])
+        report(match[1])
         return
       }
     }
@@ -38,6 +37,15 @@ const sniffModel = async (stream: ReadableStream<Uint8Array>): Promise<void> => 
 }
 
 export class RemixChatOpenRouter extends ChatOpenRouter {
+  /**
+   * Told which model actually served each request made through THIS instance.
+   * Per instance, not global: the chat model and the security-check models run
+   * side by side, and a report from one must never reach another's listener
+   * (it showed a security check's pinned model as a chat "substitution").
+   * Unset → the served model is not read at all.
+   */
+  onResolvedModel?: (model: string) => void
+
   constructor(fields: any) {
     super(fields)
 
@@ -49,12 +57,14 @@ export class RemixChatOpenRouter extends ChatOpenRouter {
 
     caller.callWithOptions = async (options: any, func: any, ...args: any[]) => {
       const result = await callWithOptions(options, func, ...args)
-      if (typeof Response === 'undefined' || !(result instanceof Response) || !result.body) {
+      // Read the listener per request, so it follows whoever owns the instance now.
+      const report = this.onResolvedModel
+      if (!report || typeof Response === 'undefined' || !(result instanceof Response) || !result.body) {
         return result
       }
       // tee so the sniffer never consumes the bytes LangChain needs.
       const [forLangchain, forSniffing] = result.body.tee()
-      void sniffModel(forSniffing)
+      void sniffModel(forSniffing, report)
       return new Response(forLangchain, {
         status: result.status,
         statusText: result.statusText,
