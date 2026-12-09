@@ -23,7 +23,11 @@ if (!rows.length) {
 const pct = (n: number, d: number) => (d ? `${Math.round((100 * n) / d)}% (${n}/${d})` : '–')
 
 const byModel = new Map<string, any[]>()
-for (const row of rows) byModel.set(row.model, [...(byModel.get(row.model) || []), row])
+// Rows from before SEC_CHECK existed are pre-deploy checks.
+for (const row of rows) {
+  const key = `${row.check || 'pre-deploy'} · ${row.model}`
+  byModel.set(key, [...(byModel.get(key) || []), row])
+}
 
 const table = [...byModel.entries()].map(([model, all]) => {
   const scored = all.filter((r) => r.score)
@@ -32,7 +36,7 @@ const table = [...byModel.entries()].map(([model, all]) => {
   const clean = scored.filter((r) => r.kind === 'clean')
   const served = [...new Set(scored.map((r) => r.servedModel || 'unknown'))]
   return {
-    model,
+    'check · model': model,
     runs: all.length,
     errors: all.filter((r) => r.status === 'error' || r.status === 'failed').length,
     'compile failed': all.filter((r) => r.status === 'compile-failed').length,

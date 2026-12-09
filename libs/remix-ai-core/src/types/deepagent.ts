@@ -29,6 +29,11 @@ export interface ModelSelection {
    * Hosts of the same model differ in how reliably they honour a forced tool call.
    */
   hostOrder?: string[]
+  /**
+   * true: do not report the served model to the chat UI. Background calls (the pre-deploy
+   * security check) use a model of their own; reporting it made the chat claim its model was unavailable.
+   */
+  quiet?: boolean
 }
 
 /**

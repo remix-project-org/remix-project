@@ -77,6 +77,19 @@ export const WORKFLOWS: Workflow[] = [
     }
   },
   {
+    id: 'gas-audit-complex',
+    title: 'gas audit (complex contract)',
+    fixtures: COMPLEX,
+    timeoutMs: 30 * 60_000,
+    async run(page, fixture) {
+      const file = await place(page, fixture)
+      return converse(page, '/gas-audit', [
+        `Optimize ${file}. Cover all areas and do not ask further questions.`,
+        'Yes, go ahead with all of them and write the report.'
+      ], async () => (await findFiles(page, 'audit_reports', /gas_audit_report.*\.md$/)).length > 0)
+    }
+  },
+  {
     id: 'full-security-audit',
     title: 'full security audit (2 checklists)',
     fixtures: COMPLEX,
@@ -245,7 +258,99 @@ Call generate_dapp now with:
       }
       return (await compile(page, file)).length === 0
     }
+  },
+  {
+    id: 'explain-compile-error',
+    title: 'compile error explanation',
+    fixtures: [
+      { name: 'FaultyStorage', source: read(path.join(FIXTURES, 'FaultyStorage.sol')) },
+      { name: 'TypeMismatch', source: read(path.join(FIXTURES, 'TypeMismatch.sol')) }
+    ],
+    timeoutMs: 5 * 60_000,
+    async run(page, fixture) {
+      await place(page, fixture)
+      await compileInUi(page)
+      // One turn of the compiler's ask-AI button; fix-compile-error measures the follow-up fix.
+      await page.locator('[data-id="ask-remix-ai-button"]').first().click({ timeout: 30_000 })
+      await waitForIdle(page)
+      const reply = await page.locator('[data-id="ai-response-chat-bubble-section"]').last().innerText().catch(() => '')
+      return EXPLAINS_ERROR[fixture.name].every((pattern) => pattern.test(reply))
+    }
+  },
+  {
+    id: 'explain-failed-transaction',
+    title: 'failed transaction explanation',
+    // Each reverts without a message, so the cause has to be found in the trace.
+    fixtures: ['Budget', 'Vesting', 'Batch'].map((name) => ({ name, source: read(path.join(FIXTURES, 'reverts', `${name}.sol`)) })),
+    timeoutMs: 10 * 60_000,
+    async run(page, fixture) {
+      await place(page, fixture)
+      await compileInUi(page)
+      await page.locator('[data-id="verticalIconsKindudapp"]').click()
+      await page.locator('[data-id="deployButton"]').click()
+      const instance = page.locator('[data-id="deployedContractItem-0"]')
+      await expect(instance).toBeVisible({ timeout: 60_000 })
+      if (!(await page.locator('[data-id="btnLowLevel-0"]').isVisible().catch(() => false))) await instance.click()
+      // Each fixture has one function, so it is row 0; the VM mines the reverting call.
+      await page.locator('[data-id="btnExecute-0-0"]').click({ timeout: 30_000 })
+      const debugButtons = page.locator('[data-shared="txLoggerDebugButton"]')
+      await expect.poll(() => debugButtons.count(), { timeout: 60_000 }).toBeGreaterThan(1)
+      await debugButtons.last().click()
+      await expect(page.locator('[data-id="callTraceHeader"]')).toBeVisible({ timeout: 60_000 })
+      // The editor tabs' "Debug with RemixAI" button.
+      await page.locator('[data-id="ask-remixai-action"]').click({ timeout: 30_000 })
+      await waitForIdle(page)
+      const reply = await page.locator('[data-id="ai-response-chat-bubble-section"]').last().innerText().catch(() => '')
+      return EXPLAINS_REVERT[fixture.name].every((pattern) => pattern.test(reply))
+    }
+  },
+  {
+    id: 'audit-audience-rewrite',
+    title: 'audit rewrite for a reader',
+    // One run per reader: the most and the least technical rewrite.
+    fixtures: [{ name: 'developers', source: '' }, { name: 'decision_makers', source: '' }],
+    timeoutMs: 10 * 60_000,
+    async run(page, fixture) {
+      // A finished run of LendingPool, so only the rewrite is metered, not the audit.
+      const contract = 'LendingPool'
+      const run = runId()
+      const folder = `audit_reports/${contract}/${run}`
+      for (const name of ['summary.md', 'open_ended_audit_report.md', 'access-control_security_audit_report.md', 'reentrancy_security_audit_report.md']) {
+        await writeFile(page, `${folder}/${name}`, read(path.join(FIXTURES, 'audit-run', name)))
+      }
+      await writeFile(page, `${folder}/audit-job.json`, JSON.stringify({
+        contract, file: `contracts/${contract}.sol`, checklistDir: `audits/${contract}`, checklists: ['access-control', 'reentrancy'], run
+      }))
+      // The audience picker's own action, as the chat sends it on submit.
+      await ideCall(page, 'remixAI', 'checklistAuditAction', 'remix_harness:' + JSON.stringify({ op: 'audience', key: `${contract}/${run}` }), { audience: fixture.name })
+      const target = `${folder}/summary_${fixture.name}.md`
+      if (!(await exists(page, target))) return false
+      // Every finding of summary.md must survive the rewrite.
+      const text = (await ideCall<string>(page, 'fileManager', 'readFile', target)).toLowerCase()
+      return AUDIT_FINDING_MARKERS.every((wordings) => wordings.some((w) => text.includes(w)))
+    }
   }
+]
+
+/** What a correct explanation of each fixture's compiler error has to name. */
+const EXPLAINS_ERROR: Record<string, RegExp[]> = {
+  FaultyStorage: [/dddum/, /undeclared|not declared|not defined|does not exist|unknown/i],
+  TypeMismatch: [/string/i, /uint256|uint\b/i, /convert|conversion|type/i]
+}
+
+/** What a correct explanation of each fixture's revert has to name: the failing code and the cause. */
+const EXPLAINS_REVERT: Record<string, RegExp[]> = {
+  Budget: [/settle/, /underflow|overflow|0x11|arithmetic|panic|limit\s*-\s*spent|negative/i],
+  Vesting: [/claim|_checkUnlocked/, /Locked|unlockAt|not (yet )?unlocked|timestamp|too early|1 day/i],
+  Batch: [/_validate|process/, /zero|amount > 0|amount is 0|index 1|second (element|amount|item)/i]
+}
+
+/** For each finding in fixtures/audit-run/summary.md, wordings a faithful rewrite uses at least one of. */
+const AUDIT_FINDING_MARKERS = [
+  ['inflation', 'first deposit', 'first-deposit', 'first supplier'],
+  ['liquidat'],
+  ['accrueinterest', 'lastaccrual', 'idle', 'nobody borrow', 'no borrow'],
+  ['timelock', 'time lock', 'time-lock', 'without warning', 'delay']
 ]
 
 async function workspaceNames(page: Page): Promise<string[]> {

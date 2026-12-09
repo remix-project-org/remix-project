@@ -1,0 +1,11 @@
+{
+  "RB-001": ["Attacker's Mindset::Reentrancy Attack", "External Call", "Basics::Payment"],
+  "RB-002": ["Timelock"],
+  "RB-003": ["Basics::Access Control"],
+  "RB-005": ["Basics::Access Control"],
+  "RB-006": ["Token::Fungible : ERC20"],
+  "RB-007": ["Token::Fungible : ERC20", "External Call", "Low Level"],
+  "RB-013": ["Basics::Math"],
+  "RB-014": ["Attacker's Mindset::Reentrancy Attack", "Token::Non-fungible : ERC721/1155"],
+  "RB-015": ["Signature", "Attacker's Mindset::Replay Attack"]
+}

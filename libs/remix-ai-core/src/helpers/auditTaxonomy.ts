@@ -9,8 +9,6 @@
  *
  */
 
-import { findModel, type AIModel } from '../types/models'
-
 /** Structural shape of a checklist node — either a leaf item or a category. */
 export interface AuditChecklistNode {
   category?: string
@@ -355,26 +353,6 @@ export function loadAuditModel(): { id: string, provider: string } | null {
 
 export function saveAuditModel(model: { id: string, provider: string }): void {
   try { localStorage.setItem(AUDIT_MODEL_STORAGE_KEY, JSON.stringify({ id: model.id, provider: model.provider })) } catch (e) { /* storage blocked: the pick lasts this session */ }
-}
-
-/**
- * The catalogue entry for the audit's model. `missing` when the catalogue no
- * longer has it (renamed, removed): the caller says so and uses the chat
- * model. `unavailable` carries the reason to show: the backend's outage
- * message, or the plan limit.
- */
-export function resolveAuditModel(models: ReadonlyArray<AIModel>, id: string, provider: string):
-  { kind: 'model', model: AIModel } | { kind: 'missing' } | { kind: 'unavailable', message: string } {
-  const model = findModel(models, id, provider)
-  if (!model) return { kind: 'missing' }
-  if (model.available !== false) return { kind: 'model', model }
-  const name = model.displayName || model.id
-  return {
-    kind: 'unavailable',
-    message: model.reason === 'model_unavailable'
-      ? `${name} is unavailable right now: ${model.unavailableMessage}. Pick another model in the audit window.`
-      : `${name} is not available on your plan. Pick another model in the audit window.`
-  }
 }
 
 /** A new run folder name, `run-YYYY-MM-DD-HHMMSS` in local time. */

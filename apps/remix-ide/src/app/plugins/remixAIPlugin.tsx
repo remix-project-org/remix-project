@@ -13,7 +13,8 @@ import { buildAuditMatchSchema, buildAuditMatchPrompt, filterAuditMatches, parse
 import type { AuditMatchRequest, AuditMatchResult } from '@remix/remix-ai-core';
 import { runChecklistAudit, loadChecklistAuditJob, jobKey, auditPasses, OPEN_ENDED_PASS, runFolder, reportPath, summaryPath, HARNESS_ACTION_PREFIX, ContractSkeletonExtractor, runSlitherScan, AUDIT_PASS_PROMPT, AUDIT_SUMMARY_PROMPT, AUDIT_AUDIENCE_PROMPT } from '@remix/remix-ai-core';
 import type { ChecklistAuditJob, ChecklistAuditResult } from '@remix/remix-ai-core';
-import { AUDIT_REPORT_AUDIENCES, resolveAuditModel } from '@remix/remix-ai-core/audit-taxonomy';
+import { AUDIT_REPORT_AUDIENCES } from '@remix/remix-ai-core/audit-taxonomy';
+import { resolveAuditModel } from '@remix/remix-ai-core/model-tiers';
 import { isDependencyPath } from '@remix/remix-ai-core/slither';
 import axios from 'axios';
 import { endpointUrls } from "@remix-endpoints-helper"

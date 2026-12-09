@@ -38,8 +38,9 @@ const sniffModel = async (stream: ReadableStream<Uint8Array>): Promise<void> => 
 }
 
 export class RemixChatOpenRouter extends ChatOpenRouter {
-  constructor(fields: any) {
+  constructor({ reportServedModel = true, ...fields }: any) {
     super(fields)
+    if (!reportServedModel) return
 
     // `openrouter/auto` resolves to a different model per request and the
     // streaming converter throws that away, so tap the raw response here.
