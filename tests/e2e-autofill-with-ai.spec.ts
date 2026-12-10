@@ -133,6 +133,8 @@ test('auto fill with AI populates constructor inputs', async ({ page }) => {
   await expect(autoFillBtn).toBeEnabled()
 
   // Click Auto fill — this calls remixAI.basic_prompt and populates inputs directly
+  // Pause to make sure the button is operational
+  await page.waitForTimeout(5000)
   await autoFillBtn.click()
 
   // Button should enter a loading/disabled state while the AI is working
@@ -192,6 +194,8 @@ test('auto fill with AI populates a struct constructor input as a JSON array', a
   await expect(autoFillBtn).toBeEnabled()
 
   // Click Auto fill
+  // Pause to make sure the button is operational
+  await page.waitForTimeout(5000)
   await autoFillBtn.click()
   await expect(autoFillBtn).toBeDisabled({ timeout: 5000 })
 
