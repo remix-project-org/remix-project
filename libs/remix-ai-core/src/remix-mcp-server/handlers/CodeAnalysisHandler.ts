@@ -4,7 +4,6 @@
 
 import { endpointUrls } from "@remix-endpoints-helper"
 import { IMCPToolResult } from '../../types/mcp';
-import { getRemixAuthHeader } from '../../inferencers/auth';
 import { BaseToolHandler } from '../registry/RemixToolRegistry';
 import {
   ToolCategory,
@@ -100,25 +99,27 @@ export class StartChecklistAuditHandler extends BaseToolHandler {
     return ['analysis:scan', 'file:read', 'file:write'];
   }
 
-      // Call external Slither endpoint. The MCP gateway only lets signed-in
-      // users run Slither, so the user's bearer token must go with it.
-      const response = await fetch(endpointUrls.mcpCorsProxy + '/slither/analyze', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getRemixAuthHeader()
-        },
-        body: JSON.stringify({
-          sources: { [args.filePath]: { content: flattened } },
-          version: compilerConfig?.currentVersion
-        })
-      });
+  validate(args: { contract: string, filePath: string, run?: string }): boolean | string {
+    const required = this.validateRequired(args, ['contract', 'filePath']);
+    if (required !== true) return required;
+    if (!/^[A-Za-z0-9_-]+$/.test(args.contract)) return 'contract must be the folder name under audits/ (letters, digits, _ and -)';
+    if (!args.filePath.endsWith('.sol')) return 'File must be a Solidity file (.sol)';
+    if (args.run && !/^run-\d{4}-\d{2}-\d{2}-\d{6}$/.test(args.run)) return 'run must look like run-YYYY-MM-DD-HHMMSS';
+    return true;
+  }
 
-      if (response.status === 401) {
-        throw new Error('Sign in to Remix to run Slither.');
-      }
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
+  async execute(args: { contract: string, filePath: string, run?: string }, plugin: Plugin): Promise<IMCPToolResult> {
+    // This tool is registered on the remixAI plugin, which owns the harness.
+    const remixAI = plugin as any;
+    if (typeof remixAI.run_checklist_audit !== 'function') return this.createErrorResult('The audit harness is not available here.');
+    try {
+      const checklistDir = `audits/${args.contract}`;
+      const entries: Record<string, any> = await plugin.call('fileManager', 'readdir', checklistDir).catch(() => ({}));
+      const checklists = Object.keys(entries || {})
+        .filter(name => name.endsWith('.md') && !entries[name]?.isDirectory)
+        .map(name => name.split('/').pop().replace(/\.md$/, ''));
+      if (!checklists.length) {
+        return this.createErrorResult(`No checklists are saved in ${checklistDir}/. Ask the user to pick them in the audit checklist modal.`);
       }
       const compiled: CompilerAbstract = await plugin.call('compilerArtefacts' as any, 'getCompilerAbstract', args.filePath).catch(() => null);
       if (!compiled?.source?.sources) {

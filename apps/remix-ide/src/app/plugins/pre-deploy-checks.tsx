@@ -3,7 +3,6 @@ import { ViewPlugin } from '@remixproject/engine-web'
 import { customAction } from '@remixproject/plugin-api'
 import { PluginViewWrapper } from '@remix-ui/helper'
 import { endpointUrls } from '@remix-endpoints-helper'
-import { getRemixAuthHeader } from '@remix/remix-ai-core'
 import { PreDeployChecksEvent, SecurityScanEvent, trackMatomoEvent } from '@remix-api'
 import {
   PreDeployChecksUI, PreDeployChecksViewState, CheckStore, CheckHost, Compilation, CompilerSummary, FileCheckState, SlitherReport,
@@ -248,16 +247,7 @@ export class PreDeployChecksPlugin extends ViewPlugin implements CheckHost {
   }
 
   async runSlither (sources: Compilation['source']['sources'], version: string): Promise<SlitherReport> {
-    // The MCP gateway only lets signed-in users run Slither: send the user's token.
-    const response = await fetch(endpointUrls.mcpCorsProxy + '/slither/analyze', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...getRemixAuthHeader() },
-      body: JSON.stringify({ sources, version })
-    })
-    if (response.status === 401) throw new Error('sign in to Remix to run Slither')
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    const { analysis } = await response.json()
-    return parseSlitherAnalysis(analysis)
+    return runSlitherService(endpointUrls.mcpCorsProxy + '/slither/analyze', sources, version)
   }
 
   // ---------------------------------------------------------------- events
