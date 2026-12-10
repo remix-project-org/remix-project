@@ -16,17 +16,23 @@ test('e2e-erc721-generation-with-form', async ({ page }) => {
   if (!poolApiKey) {
     throw new Error('Missing E2E pool key. Set E2E_POOL_API_KEY (or E2E_POOL_KEY) before running.')
   }
+
+  // Dismiss the plan-manager overlay if it is open, then wait for it to fully close.
+  const dismissPlanManager = async (waitMs = 15000) => {
+    try {
+      await expect(page.locator('[data-id="planManagerCloseButton"]')).toBeVisible({ timeout: waitMs })
+      await page.locator('[data-id="planManagerCloseButton"]').click()
+      await expect(page.locator('body')).not.toHaveClass(/pm-overlay-open/, { timeout: 5000 })
+    } catch { /* overlay not present */ }
+  }
+
   await page.goto(`http://127.0.0.1:8080/#e2e_feature_groups=e2e-unlimited-quota&e2e_pool_key=${encodeURIComponent(poolApiKey)}&lang=en&optimize&runs=200&evmVersion&version=soljson-v0.8.34+commit.80d5c536.js`);
   await expect(page.locator('[data-id="verticalIconsHomeIcon"]').first()).toBeVisible({ timeout: 30000 })
   try {
     await expect(page.getByTitle('Dismiss')).toBeVisible({ timeout: 3000 })
     await page.getByTitle('Dismiss').click();
   } catch { /* not present */ }
-  await page.waitForTimeout(2000)
-  try {
-    await expect(page.locator('[data-id="planManagerCloseButton"]')).toBeVisible({ timeout: 30000 })
-    await page.locator('[data-id="planManagerCloseButton"]').click();
-  } catch { /* not present */ }
+  await dismissPlanManager(3000)
   await page.getByRole('button', { name: 'Sign In', exact: true }).click();
   await page.locator('[data-id="pm-free-plan-start"]').click();
   await page.getByRole('button', { name: 'E2E Test Pool', exact: false }).click();
@@ -35,11 +41,8 @@ test('e2e-erc721-generation-with-form', async ({ page }) => {
     await expect(page.getByTitle('Dismiss')).toBeVisible({ timeout: 3000 })
     await page.getByTitle('Dismiss').click();
   } catch { /* not present */ }
-  await page.waitForTimeout(2000)
-  try {
-    await expect(page.locator('[data-id="planManagerCloseButton"]')).toBeVisible({ timeout: 30000 })
-    await page.locator('[data-id="planManagerCloseButton"]').click();
-  } catch { /* not present */ }
+  // The plan-manager welcome/pricing page reliably appears here after pool sign-in.
+  await dismissPlanManager(30000)
   await page.locator('[data-id="remix-ai-prompt-input"]').click();
   await page.locator('[data-id="remix-ai-prompt-input"]').fill(prompt);
   await page.locator('[data-id="remix-ai-prompt-input"]').press('Enter');
@@ -68,7 +71,7 @@ test('e2e-erc721-generation-with-form', async ({ page }) => {
   await page.getByRole('button', { name: 'Generate ERC-721' }).click();
   await page.getByRole('img', { name: 'filePanel' }).click();
   await page.getByText('contracts', { exact: true }).click();
-  await page.locator('[data-test-id="virtuoso-item-list"]').getByText('CollectionName.sol').waitFor({ state: 'visible' })
+  await page.locator('[data-test-id="virtuoso-item-list"]').getByText('CollectionName.sol').waitFor({ state: 'visible', timeout: 120000 * 3 });
   await page.locator('[data-test-id="virtuoso-item-list"]').getByText('CollectionName.sol').click();
   await page.getByText('CollectionName', { exact: true }).dblclick();
   await page.getByText('CollectionName', { exact: true }).first().dblclick();

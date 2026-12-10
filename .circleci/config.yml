@@ -50,6 +50,9 @@ parameters:
     type: enum
     enum: ["chromium", "firefox", "webkit"]
     default: "chromium"
+  playwright_parallelism:
+    type: integer
+    default: 4
 
   # Resource sizing
   resource_class:
@@ -648,6 +651,11 @@ jobs:
       - image: cimg/node:24.3.0-browsers
     resource_class: << pipeline.parameters.resource_class >>
     working_directory: ~/remix-project
+    parameters:
+      parallelism:
+        type: integer
+        default: 4
+    parallelism: << parameters.parallelism >>
     steps:
       - checkout
       - attach_workspace:
@@ -850,6 +858,7 @@ workflows:
       - playwright-tests:
           requires:
             - build
+          parallelism: << pipeline.parameters.playwright_parallelism >>
       - tests-passed:
           requires:
             - lint
@@ -952,3 +961,4 @@ workflows:
       - playwright-tests:
           requires:
             - build
+          parallelism: << pipeline.parameters.playwright_parallelism >>
