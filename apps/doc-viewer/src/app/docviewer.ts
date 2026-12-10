@@ -9,7 +9,7 @@ export class DocViewer extends PluginClient {
   constructor() {
     super()
     this.eventEmitter = new EventEmitter()
-    this.methods = ['viewDocs']
+    this.methods = ['viewDocs', 'getCurrentDoc']
     createClient(this)
     this.mdFile = ''
     this.onload()
@@ -23,9 +23,14 @@ export class DocViewer extends PluginClient {
 
   async viewDocs(docs: string[]) {
     this.mdFile = docs[0]
+    clearInterval(this.refreshId)
     this.refresh()
     this.refreshId = setInterval(async () => {
       this.refresh()
     }, 500)
+  }
+
+  async getCurrentDoc(): Promise<string> {
+    return this.mdFile
   }
 }
