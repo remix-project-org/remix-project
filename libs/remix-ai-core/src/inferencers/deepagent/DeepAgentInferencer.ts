@@ -50,7 +50,7 @@ import { generateStructured, StructuredOutputOptions } from '../../helpers/struc
 import { SecurityCheckSchema, GeneratedProjectSchema, WorkspaceEditSchema } from '../../types/schemas'
 import { getLangfuseCallbackHandler, flushLangfuse } from '../../helpers/langfuse'
 import { setCurrentSessionId } from './helpers/runContext'
-import { setResolvedModelListener } from './helpers/resolvedModel'
+import { RemixChatOpenRouter } from './providers/remixOpenRouter'
 import { buildSubagentConfigs } from './SubagentConfig'
 import { resolveHarnessProfile, applyHarnessToolRules } from './harnessProfiles'
 import { StreamEventHandler } from './StreamEventHandler'
@@ -99,8 +99,17 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
   private streamEventHandler: StreamEventHandler
   /** Last model reported to the UI; `auto` can change it between requests. */
   private lastReportedModel: string | null = null
-  /** The model that served the latest request, deduped or not. */
-  private lastServedModel: string | null = null
+  /**
+   * Gets the model that served each request of THIS inferencer's chat model
+   * (the only way to know what `auto` picked) and tells the UI. Attached to the
+   * chat model instance only: the security checks run their own pinned models
+   * in parallel, and their served model is not the chat's.
+   */
+  private readonly onChatModelServed = (model: string): void => {
+    if (this.__closed || model === this.lastReportedModel) return
+    this.lastReportedModel = model
+    this.event.emit('onModelUsed', { model, threadId: this.sessionThreadId })
+  }
   private userApiKeys?: IUserApiKeyConfig
   // Conversation history to seed into the agent on the next answer() call.
   // Used after a cancel-and-reinitialize so the brand-new LangGraph thread
@@ -220,15 +229,6 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
     screenshotConsent.setThread(this.sessionThreadId)
     turnAttachments.setThread(this.sessionThreadId)
 
-    // The OpenRouter transport reports the model that actually served each
-    // request — the only way to know what `auto` picked.
-    setResolvedModelListener(model => {
-      this.lastServedModel = model
-      if (model === this.lastReportedModel) return
-      this.lastReportedModel = model
-      this.event.emit('onModelUsed', { model, threadId: this.sessionThreadId })
-    })
-
     // The model selection MUST come from the caller (resolved from
     // /permissions \u2014 either the user's pick or assistantState.getDefaultModel()).
     // No literal fallback: if it's missing we have a wiring bug, not a
@@ -286,6 +286,7 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
       // each model's token budget / temperature, which ModelFactory reads.
       await syncModelCatalog(this.plugin)
       this.model = await createModelInstance(this.modelSelection, DAPP_MAX_TOKENS, this.userApiKeys)
+      if (this.model instanceof RemixChatOpenRouter) this.model.onResolvedModel = this.onChatModelServed
 
       if (this.config.memoryBackend === 'store') {
         this.memoryBackend = new DeepAgentMemoryBackend('remix-deepagent-memory')
@@ -613,11 +614,17 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
         new SystemMessage(REMIX_DEEPAGENT_SYSTEM_PROMPT + '\n\n' + SECURITY_ANALYSIS_PROMPT),
         new HumanMessage(prompt)
       ]
-      this.lastServedModel = null
-      const result = await generateStructured(await this.pinnedModel(), SecurityCheckSchema, structuredMessages, { name: 'security_check' })
+      // Listen on the pinned instance only: the chat may be streaming at the
+      // same time, and its served model must not end up in this report (nor
+      // this one in the chat). The pinned model has no fallback list, so
+      // parallel checks sharing the cached instance all get the same model.
+      const pinned = await this.pinnedModel()
+      let servedModel: string | null = null
+      if (pinned instanceof RemixChatOpenRouter) pinned.onResolvedModel = (model) => { servedModel = model }
+      const result = await generateStructured(pinned, SecurityCheckSchema, structuredMessages, { name: 'security_check' })
       this.event.emit('onInferenceDone')
       // Name the model that answered, so the result can say who checked it.
-      return JSON.stringify({ ...result, Model: this.lastServedModel || this.modelSelection.modelId })
+      return JSON.stringify({ ...result, Model: servedModel || this.modelSelection.modelId })
     } catch (error) {
       this.event.emit('onInferenceDone')
       return await this.handleError(error, 'vulnerability_check', prompt, params)
@@ -1508,6 +1515,11 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
       this.approvalGate = undefined
     }
     this.agent = null
+    // The instance is cached and may be handed to the next inferencer: only
+    // detach our own listener, never one a newer inferencer already set.
+    if (this.model instanceof RemixChatOpenRouter && this.model.onResolvedModel === this.onChatModelServed) {
+      this.model.onResolvedModel = undefined
+    }
     this.model = null
   }
 

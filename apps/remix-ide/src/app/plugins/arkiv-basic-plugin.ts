@@ -134,9 +134,14 @@ export class ArkivBasicPlugin extends Plugin {
 
   private async _fetch<T>(path: string, options?: RequestInit): Promise<T> {
     if (!this._ready) throw new Error('Arkiv: not unlocked — call unlock() first')
+    const token = localStorage.getItem('remix_access_token')
     const res = await fetch(`${PROXY_BASE_URL}${path}`, {
-      headers: { 'Content-Type': 'application/json' },
       ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...options?.headers,
+      },
     })
     const body = await res.json()
     if (!res.ok) throw new Error(body.error ?? `Arkiv proxy error ${res.status}`)

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useContext } from 'react'
 import { useAuth } from '../../../app/src/lib/remix-app/context/auth-context'
 import { AppContext } from '../../../app/src/lib/remix-app/context/context'
+import { CustomTooltip } from '@remix-ui/helper'
 import { LoginModal } from './modals/login-modal'
 import { startSignInFlow } from './start-sign-in'
 import { UserBadge } from './user-badge'
@@ -41,6 +42,7 @@ export const LoginButton: React.FC<LoginButtonProps> = ({
   const [themes, setThemes] = useState<Array<{ name: string; quality: string }>>([])
   const [currentTheme, setCurrentTheme] = useState<string>('')
   const signInButtonMode = appContext?.appConfig?.['auth.sign_in_button_mode'] || 'hidden'
+  const isMaintenanceMode = appContext?.appConfig?.['system.maintenance_mode'] === true
   const isDesktopApp = typeof window !== 'undefined' && (window as any).electronAPI !== undefined
 
   useEffect(() => {
@@ -157,6 +159,25 @@ export const LoginButton: React.FC<LoginButtonProps> = ({
   if (!isAuthenticated) {
     if (signInButtonMode === 'hidden') return null
 
+    if (isMaintenanceMode) {
+      return (
+        <CustomTooltip placement="bottom" tooltipText="Logins are at the moment not available as Remix is in maintenance mode, we are expecting to be fully operational in a few minutes.">
+          <span>
+            <button
+              className={`btn btn-sm btn-primary ${className}`}
+              style={{ whiteSpace: 'nowrap' }}
+              disabled
+              data-id={signInDataId}
+            >
+              <span className="d-inline-flex align-items-center">
+                <span className="me-1">Sign In</span>
+              </span>
+            </button>
+          </span>
+        </CustomTooltip>
+      )
+    }
+
     return (
       <>
         <button
@@ -174,6 +195,25 @@ export const LoginButton: React.FC<LoginButtonProps> = ({
         </button>
         {showModal && <LoginModal onClose={() => setShowModal(false)} plugin={plugin} />}
       </>
+    )
+  }
+
+  if (isMaintenanceMode) {
+    return (
+      <CustomTooltip placement="bottom" tooltipText="Logins are at the moment not available as Remix is in maintenance mode, we are expecting to be fully operational in a few minutes.">
+        <span>
+          <button
+            className={`btn btn-sm btn-primary ${className}`}
+            style={{ whiteSpace: 'nowrap' }}
+            disabled
+            data-id={signInDataId}
+          >
+            <span className="d-inline-flex align-items-center">
+              <span className="me-1">Sign In</span>
+            </span>
+          </button>
+        </span>
+      </CustomTooltip>
     )
   }
 

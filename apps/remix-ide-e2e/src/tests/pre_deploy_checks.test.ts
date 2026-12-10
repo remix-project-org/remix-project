@@ -1,19 +1,73 @@
 'use strict'
 import { NightwatchBrowser } from 'nightwatch'
 import init from '../helpers/init'
+import { releaseAccount } from '../helpers/pool'
 
 const status = (kind: string) => `*[data-id="preDeployChecks-status"][data-kind="${kind}"]`
 const checksLine = (kind: string) => `*[data-id="udappChecksStatus"][data-kind="${kind}"]`
 const firstHigh = '*[data-id^="preDeployChecks-issue-"][data-severity="high"]'
 
+const poolApiKey = process.env.E2E_POOL_API_KEY || ''
+
 module.exports = {
   '@disabled': true,
   before: function (browser: NightwatchBrowser, done: VoidFunction) {
-    init(browser, done)
+    if (!poolApiKey) {
+      console.error('[QuickDappV2] E2E_POOL_API_KEY not set — cannot run pool test')
+      return done()
+    }
+    const url = `http://127.0.0.1:8080#e2e_pool_key=${poolApiKey}&e2e_feature_groups=e2e-unlimited-quota`
+    init(browser, done, url, true)
   },
+
+  after: async function (browser: NightwatchBrowser, done: VoidFunction) {
+      try {
+        const result: any = await new Promise((resolve) => {
+          browser.execute(function () {
+            return sessionStorage.getItem('remix_pool_session')
+          }, [], (res: any) => resolve(res))
+        })
+        if (result && result.value) {
+          const session = JSON.parse(result.value)
+          console.log(`[QuickDappV2] Releasing pool session: ${session.sessionId}`)
+          await releaseAccount(session.sessionId)
+        }
+      } catch (err: any) {
+        console.error(`[QuickDappV2] Release failed: ${err.message}`)
+      }
+      browser.end()
+      done()
+    },
 
   '@sources': function () {
     return sources
+  },
+
+  'Should login to the pool and get a session #group1': function (browser: NightwatchBrowser) {
+    browser
+        .execute(function () {
+          localStorage.setItem('enableLogin', 'true')
+          localStorage.removeItem('remix_hitl_auto_accept')
+        })
+        .refreshPage()
+        .pause(5000)
+        .waitForElementVisible('*[data-id="login-button"]', 15000)
+        .click('*[data-id="login-button"]')
+        // Top-bar Sign In opens the Plan & Credits panel first
+        .waitForElementVisible('*[data-id="planManagerSignIn"]', 15000)
+        .click('*[data-id="planManagerSignIn"]')
+        .pause(3000)
+        .waitForElementVisible({
+          selector: '//button[contains(., "E2E Test Pool")]',
+          locateStrategy: 'xpath',
+          timeout: 15000
+        })
+        .click({
+          selector: '//button[contains(., "E2E Test Pool")]',
+          locateStrategy: 'xpath'
+        })
+        .pause(5000)
+        .waitForElementPresent('*[data-id="remixIdeSidePanel"]')
   },
 
   'Should open the panel with the disclaimer behind the info icon #group1': function (browser: NightwatchBrowser) {

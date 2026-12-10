@@ -16,7 +16,7 @@
  */
 
 import { ViewPlugin } from '@remixproject/engine-web'
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import React, { useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { PluginViewWrapper, DISCORD_URL, CustomTooltip } from '@remix-ui/helper'
 // Paddle singleton lives next to this plugin now — `@remix-ui/billing` was
 // removed when Plan Manager became the sole billing surface.
@@ -66,6 +66,7 @@ import {
 } from './plan-manager-machine'
 import { SameEmailAccountsBanner, SameEmailAccountsModalBody, sameEmailValueSignature } from './same-email-accounts'
 import { LoginModal, startSignInFlow, OtpDigitInput, OtpDigitInputHandle } from '@remix-ui/login'
+import { AppContext } from '@remix-ui/app'
 import { planManagerLogger } from './plan-manager-logger'
 import { TASK_COSTS, isStale, pluralTitle, profiledModels, taskCapacity } from './ai-task-costs'
 
@@ -3744,26 +3745,36 @@ function useStoreSnapshot(plugin: PlanManagerPlugin): PlanManagerSnapshot {
 
 const PlanManagerUI: React.FC<{ plugin: PlanManagerPlugin }> = ({ plugin }) => {
   const snap = useStoreSnapshot(plugin)
+
   if (!snap.isOpen) return <PlanManagerStub plugin={plugin} />
   return <PlanManagerOverlay plugin={plugin} snap={snap} />
 }
 
-const PlanManagerStub: React.FC<{ plugin: PlanManagerPlugin }> = ({ plugin }) => (
-  <div className="plan-manager-stub">
-    <div className="plan-manager-stub-glyph">
-      <i className="fas fa-wallet"></i>
+const PlanManagerStub: React.FC<{ plugin: PlanManagerPlugin }> = ({ plugin }) => {
+  const appContext = useContext(AppContext)
+  const isMaintenanceMode = appContext?.appConfig?.['system.maintenance_mode'] === true
+  return (
+    <div className="plan-manager-stub">
+      <div className="plan-manager-stub-glyph">
+        <i className="fas fa-wallet"></i>
+      </div>
+      <h5>Plan & Credits</h5>
+      <p>Compare plans, top up AI credits, and track your AI usage in one place.</p>
+      <CustomTooltip placement="top" tooltipText={isMaintenanceMode ? "Plans are at the moment not available as Remix is in maintenance mode, we are expecting to be fully operational in a few minutes." : ""}>
+        <span>
+          <button
+            data-id="planManagerStubOpenButton"
+            className="plan-manager-stub-btn"
+            disabled={isMaintenanceMode}
+            onClick={() => plugin.open()}
+          >
+            Manage Plan & Credits
+          </button>
+        </span>
+      </CustomTooltip>
     </div>
-    <h5>Plan & Credits</h5>
-    <p>Compare plans, top up AI credits, and track your AI usage in one place.</p>
-    <button
-      data-id="planManagerStubOpenButton"
-      className="plan-manager-stub-btn"
-      onClick={() => plugin.open()}
-    >
-      Manage Plan & Credits
-    </button>
-  </div>
-)
+  )
+}
 
 /* ─────────────────────────────────────────────────────────────────────────────
    Overlay
@@ -3773,6 +3784,9 @@ const PlanManagerOverlay: React.FC<{
   plugin: PlanManagerPlugin
   snap: PlanManagerSnapshot
 }> = ({ plugin, snap }) => {
+  const appContext = useContext(AppContext)
+  const isMaintenanceMode = appContext?.appConfig?.['system.maintenance_mode'] === true
+
   // 'credits' = default landing view (hero + quotas). Other tabs expand
   // their own section and collapse the credits view. null means no tab is
   // active (used internally when a feature is hidden by permissions).
@@ -4003,7 +4017,17 @@ const PlanManagerOverlay: React.FC<{
           </button>
         </header>
 
-        {checkoutResult && (
+        {isMaintenanceMode && (
+          <div className="d-flex flex-column align-items-center justify-content-center text-center px-4 py-5" style={{ flex: 1 }}>
+            <i className="fas fa-tools mb-3" style={{ fontSize: '2.5rem', opacity: 0.6 }}></i>
+            <h6 className="fw-semibold mb-2">Maintenance in Progress</h6>
+            <p className="text-muted mb-0" style={{ maxWidth: '28rem', fontSize: '0.9rem' }}>
+              Plans and credits are at the moment not available as Remix is in maintenance mode. We are expecting to be fully operational in a few minutes.
+            </p>
+          </div>
+        )}
+
+        {!isMaintenanceMode && checkoutResult && (
           <CheckoutResultScreen
             result={checkoutResult}
             onDismiss={() => plugin.setCheckoutResult(null)}
@@ -4018,7 +4042,7 @@ const PlanManagerOverlay: React.FC<{
           a focused sign-up prompt. This takes precedence over the data state
           since none of the data-driven UI is meaningful without a user.
         */}
-        {!checkoutResult && !snap.isAuthenticated && (
+        {!isMaintenanceMode && !checkoutResult && !snap.isAuthenticated && (
           <SignInPromptScreen
             plugin={plugin}
             plans={visiblePlans}
@@ -4027,8 +4051,8 @@ const PlanManagerOverlay: React.FC<{
           />
         )}
 
-        {!checkoutResult && snap.isAuthenticated && snap.dataState === 'loading' && <PlanManagerSkeleton />}
-        {!checkoutResult && snap.isAuthenticated && snap.dataState === 'error' && (
+        {!isMaintenanceMode && !checkoutResult && snap.isAuthenticated && snap.dataState === 'loading' && <PlanManagerSkeleton />}
+        {!isMaintenanceMode && !checkoutResult && snap.isAuthenticated && snap.dataState === 'error' && (
           <PlanManagerError
             message={snap.errorMessage}
             onRetry={() => plugin.refresh()}
@@ -4043,14 +4067,14 @@ const PlanManagerOverlay: React.FC<{
           flow. Re-fetching permissions after a successful verify naturally
           unlocks the rest of the UI.
         */}
-        {!checkoutResult && snap.isAuthenticated && snap.dataState === 'ready'
+        {!isMaintenanceMode && !checkoutResult && snap.isAuthenticated && snap.dataState === 'ready'
           && requiresEmailVerification && (
           <EmailVerificationScreen
             plugin={plugin}
             permissions={snap.permissions}
           />
         )}
-        {!checkoutResult && snap.isAuthenticated && snap.dataState === 'ready'
+        {!isMaintenanceMode && !checkoutResult && snap.isAuthenticated && snap.dataState === 'ready'
           && !requiresEmailVerification && (() => {
           // While the inline Paddle checkout is open we hide all the
           // surrounding context (hero, alerts, promo, quotas, nav) so the
@@ -7263,6 +7287,8 @@ const SignInPromptScreen: React.FC<{
 }> = ({ plugin, plans, localizedPrices, paymentsBlocked }) => {
   const [showLoginModal, setShowLoginModal] = React.useState(false)
   const [pending, setPending] = React.useState(false)
+  const appContext = useContext(AppContext)
+  const isMaintenanceMode = appContext?.appConfig?.['system.maintenance_mode'] === true
 
   const handleSignIn = () => {
     setPending(true)
@@ -7306,16 +7332,20 @@ const SignInPromptScreen: React.FC<{
             </span>
             <span className="pm-signin-strip__auth">
               <span className="pm-signin-strip__hint">Already have an account?</span>
-              <button
-                className="pm-signin__btn pm-signin__btn--primary pm-signin-strip__btn"
-                onClick={handleSignIn}
-                disabled={pending}
-                data-id="planManagerSignIn"
-              >
-                {pending
-                  ? <><i className="fas fa-spinner fa-spin"></i> Opening…</>
-                  : <><i className="fas fa-right-to-bracket"></i> Sign in</>}
-              </button>
+              <CustomTooltip placement="top" tooltipText={isMaintenanceMode ? "Logins are at the moment not available as Remix is in maintenance mode, we are expecting to be fully operational in a few minutes." : ""}>
+                <span>
+                  <button
+                    className="pm-signin__btn pm-signin__btn--primary pm-signin-strip__btn"
+                    onClick={handleSignIn}
+                    disabled={pending || isMaintenanceMode}
+                    data-id="planManagerSignIn"
+                  >
+                    {pending
+                      ? <><i className="fas fa-spinner fa-spin"></i> Opening…</>
+                      : <><i className="fas fa-right-to-bracket"></i> Sign in</>}
+                  </button>
+                </span>
+              </CustomTooltip>
             </span>
           </div>
           <section className="pm-signin-catalog" data-id="pm-signin-catalog">
@@ -7364,16 +7394,20 @@ const SignInPromptScreen: React.FC<{
             </ul>
 
             <div className="pm-signin__actions">
-              <button
-                className="pm-signin__btn pm-signin__btn--primary"
-                onClick={handleSignIn}
-                disabled={pending}
-                data-id="planManagerSignIn"
-              >
-                {pending
-                  ? <><i className="fas fa-spinner fa-spin"></i> Opening sign-in…</>
-                  : <><i className="fas fa-right-to-bracket"></i> Sign in / Sign up</>}
-              </button>
+              <CustomTooltip placement="top" tooltipText={isMaintenanceMode ? "Logins are at the moment not available as Remix is in maintenance mode, we are expecting to be fully operational in a few minutes." : ""}>
+                <span>
+                  <button
+                    className="pm-signin__btn pm-signin__btn--primary"
+                    onClick={handleSignIn}
+                    disabled={pending || isMaintenanceMode}
+                    data-id="planManagerSignIn"
+                  >
+                    {pending
+                      ? <><i className="fas fa-spinner fa-spin"></i> Opening sign-in…</>
+                      : <><i className="fas fa-right-to-bracket"></i> Sign in / Sign up</>}
+                  </button>
+                </span>
+              </CustomTooltip>
             </div>
 
             {legal}
