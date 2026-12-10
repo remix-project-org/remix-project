@@ -372,6 +372,7 @@ module.exports = {
       .clickWorkspaceDropdown()
       .waitForElementVisible('*[data-id="dropdown-item-test-branch-submodule"]')
       .click('[data-id="dropdown-item-test-branch-submodule"]')
+      .waitForElementVisible('[data-id="workspaceGitPanel"]', 30000)
       .refreshPage()
       .waitForElementVisible('[data-id="workspaceGitPanel"]', 30000)
       .waitForElementVisible('[data-id="workspaceGitBranchesDropdown"]', 30000)
