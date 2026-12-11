@@ -76,6 +76,8 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
   const [selectedCategories, setSelectedCategories] = useState<Set<string>>(new Set())
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set())
   const [loadedCategories, setLoadedCategories] = useState<Set<string>>(new Set())
+  /** Reset asks once before it deletes the contract's saved checklists. */
+  const [confirmReset, setConfirmReset] = useState<boolean>(false)
   const [wizardStep, setWizardStep] = useState<'browse' | 'confirm' | 'saving'>('browse')
   /**
    * The contract's latest audit run, when it stopped before writing summary.md.
@@ -536,6 +538,25 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
     ) as ChecklistCategory | undefined
     return subCategory ? countTotalItems(subCategory.data) : 0
   }
+
+  /**
+   * Wipe the contract's saved checklists (its folder under audits/) so the
+   * selection starts over. Reports under audit_reports/ are not touched.
+   */
+  const resetChecklists = async () => {
+    if (!plugin || !contractDir) return
+    setConfirmReset(false)
+    try {
+      await plugin.call('fileManager', 'remove', contractDir)
+      setLoadedCategories(new Set())
+      trackMatomoEvent(plugin, { category: 'ai', action: 'remixAI', name: 'audit_checklists_reset', value: `${loadedCategories.size}`, isClick: true })
+    } catch (e) {
+      setError(`Could not delete ${contractDir}/: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  // A pending confirmation belongs to the contract it was asked for.
+  useEffect(() => { setConfirmReset(false) }, [contractDir])
 
   const handleLoadSelected = () => {
     if (selectedCategories.size === 0) return
@@ -1056,6 +1077,23 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
                         {loadedCategories.size} already in workspace
                       </span>
                     )}
+                    {loadedCategories.size > 0 && isAuditMode && (confirmReset ? (
+                      <span className="d-flex align-items-center gap-2" data-id="checklist-explorer-reset-confirm">
+                        <span className="small">Delete the {loadedCategories.size} saved checklist{loadedCategories.size === 1 ? '' : 's'} in {contractDir}/?</span>
+                        <button data-id="checklist-explorer-reset-yes" className="btn btn-sm btn-danger text-nowrap" onClick={() => void resetChecklists()}>Delete</button>
+                        <button data-id="checklist-explorer-reset-no" className="btn btn-sm btn-secondary text-nowrap" onClick={() => setConfirmReset(false)}>Cancel</button>
+                      </span>
+                    ) : (
+                      <button
+                        data-id="checklist-explorer-reset"
+                        className="btn btn-sm btn-outline-danger text-nowrap"
+                        onClick={() => setConfirmReset(true)}
+                        title={`Delete the checklists saved in ${contractDir}/ and pick again. Audit reports are kept.`}
+                      >
+                        <i className="fa-solid fa-rotate-left me-1"></i>
+                        Reset
+                      </button>
+                    ))}
                     {/* Only while nothing new is ticked: once it is, the footer
                         button carries the whole scope and two buttons offering
                         the same run would just be noise. */}

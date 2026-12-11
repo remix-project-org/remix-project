@@ -1005,7 +1005,10 @@ export class RemixAIPlugin extends Plugin {
     // <ins> survives the chat's markdown sanitizer; the chat colours it like its working dots.
     const lines = [...run.passes].map(([pass, { state, detail }]) => state === 'running'
       ? `- <ins>${icon.running} ${name(pass)}</ins>`
-      : `- ${icon[state]} ${name(pass)}${state === 'failed' && detail ? `: ${detail}` : state === 'done' ? ': report written' : ''}`)
+      : state === 'done'
+        // Highlighted, and a link: the chat opens the report in the editor (#remix-open: links).
+        ? `- ${icon.done} **[${name(pass)}](#remix-open:${encodeURIComponent(pass === 'summary' ? summaryPath(job) : reportPath(job, pass))})**`
+        : `- ${icon[state]} ${name(pass)}${state === 'failed' && detail ? `: ${detail}` : ''}`)
     const head = `**Auditing \`${job.contract}\`**: ${job.checklists.length} checklist${job.checklists.length === 1 ? '' : 's'} and an open-ended pass, into \`${runFolder(job)}/\``
     const stage = run.stage ? [`- <ins>${icon.running} ${run.stage}</ins>`] : []
     const working = this.runningAudits.has(jobKey(job))

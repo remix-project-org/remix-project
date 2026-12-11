@@ -1,4 +1,4 @@
-import { AIModel, findModel, modelTransportProvider } from '../../types/models'
+import { AIModel, findModel, isAutoModelId, modelTransportProvider } from '../../types/models'
 import { ModelTransport, ModelSelection } from '../../types/deepagent'
 import { remixAILogger } from '../../helpers/logger'
 
@@ -52,20 +52,34 @@ export function lookupCatalogEntry(selection: Pick<ModelSelection, 'provider' | 
   return findModel(catalog, selection.modelId, selection.provider) ?? findModel(catalog, selection.modelId)
 }
 
-const UNKNOWN_CONTEXT_MAX_OUTPUT_TOKENS = 8192
-
 /**
- * `advertised`: the backend named this model's own output limit. With an
- * unknown window that limit is trusted as is; the 8192 cap is only for
- * budgets the client guessed (auto routing, rows with no limit). Capping an
- * advertised limit cut long answers such as audit passes off mid-report.
+ * OpenRouter's own limits per model id (its public models list), the reference
+ * when the Remix catalogue sends none: the catalogue rows carry no window, and
+ * guessing either cut answers short or over-requested on small models.
  */
-function clampToContext(maxOutputTokens: number, contextWindow?: number, advertised = false): number {
-  if (!contextWindow || contextWindow <= 0) {
-    return advertised ? maxOutputTokens : Math.min(maxOutputTokens, UNKNOWN_CONTEXT_MAX_OUTPUT_TOKENS)
-  }
-  // Never let the output budget eat the whole window — the prompt has to fit.
-  return Math.min(maxOutputTokens, Math.floor(contextWindow / 2))
+let openRouterLimits = new Map<string, { contextWindow?: number, maxOutputTokens?: number }>()
+
+const positive = (n: unknown): number | undefined => (typeof n === 'number' && n > 0 ? n : undefined)
+
+export function setOpenRouterLimits(models: ReadonlyArray<{ id?: string, context_length?: number | null, top_provider?: { context_length?: number | null, max_completion_tokens?: number | null } | null }> | null | undefined): void {
+  if (!Array.isArray(models)) return
+  openRouterLimits = new Map(models.filter(m => typeof m?.id === 'string').map(m => [m.id as string, {
+    contextWindow: positive(m.top_provider?.context_length) ?? positive(m.context_length),
+    maxOutputTokens: positive(m.top_provider?.max_completion_tokens)
+  }]))
+}
+
+let openRouterLimitsLoad: Promise<void> | null = null
+
+/** Loads OpenRouter's limits once; a failure only means the defaults below are used. */
+export function syncOpenRouterLimits(): Promise<void> {
+  return (openRouterLimitsLoad ??= fetch('https://openrouter.ai/api/v1/models', { signal: AbortSignal.timeout(15_000) })
+    .then(r => (r.ok ? r.json() : null))
+    .then(body => setOpenRouterLimits(body?.data))
+    .catch(e => {
+      openRouterLimitsLoad = null
+      remixAILogger.warn('[modelParams] could not load OpenRouter model limits', e)
+    }))
 }
 
 export function resolveModelParams(
@@ -78,12 +92,15 @@ export function resolveModelParams(
     : (selection.routeProvider ?? selection.provider)
   const defaults = PROVIDER_PARAM_DEFAULTS[transport as ModelTransport] ?? PROVIDER_PARAM_DEFAULTS.openrouter
 
-  const contextWindow = entry?.contextWindow ?? defaults.contextWindow
-  let maxOutputTokens = entry?.maxOutputTokens ?? defaults.maxOutputTokens
+  // Auto names no real model: OpenRouter's numbers for it say nothing about where a request lands.
+  const autoRouted = isAutoModelId(selection.modelId)
+  const reference = transport === 'openrouter' && !autoRouted ? openRouterLimits.get(selection.modelId) : undefined
+  const contextWindow = entry?.contextWindow ?? reference?.contextWindow ?? defaults.contextWindow
+  let maxOutputTokens = entry?.maxOutputTokens ?? reference?.maxOutputTokens ?? defaults.maxOutputTokens
+  // The model's own output limit, as is; only the caller's ceiling lowers it.
   if (requestedMaxTokens && requestedMaxTokens > 0) {
     maxOutputTokens = Math.min(maxOutputTokens, requestedMaxTokens)
   }
-  maxOutputTokens = clampToContext(maxOutputTokens, contextWindow, !!entry?.maxOutputTokens)
 
   const resolved: ResolvedModelParams = {
     maxOutputTokens,

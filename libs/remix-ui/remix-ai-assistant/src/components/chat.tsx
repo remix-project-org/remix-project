@@ -7,7 +7,7 @@ import { DAppUpdateReviewCard } from './DAppUpdateReviewCard'
 import { GenerativeUIRenderer, describeUIAnswer } from './GenerativeUIRenderer'
 import type { ChatPromptMetadata } from '@remix-api'
 import { FileChangeGroup, splitAnswerAtChanges } from './fileChangeLines'
-import { AIFileChangeRecord, HARNESS_ACTION_PREFIX } from '@remix/remix-ai-core'
+import { AIFileChangeRecord, HARNESS_ACTION_PREFIX, remixAILogger } from '@remix/remix-ai-core'
 import { AiMarkdown } from './aiMarkdown'
 
 /** Content with the streaming turn separators (`---`) and whitespace removed. */
@@ -258,6 +258,11 @@ export const ChatHistoryComponent: React.FC<ChatHistoryComponentProps> = ({
     })
   }
 
+  // File links in answers (e.g. an audit's written reports) open in the editor.
+  const openWorkspaceFile = (path: string) => {
+    plugin?.call('fileManager', 'open', path).catch((e: any) => remixAILogger.warn('[chat] could not open', path, e))
+  }
+
   // The thinking dots sit at the end of the streaming answer. Before that
   // answer exists (the last turn is still the user's) they get a turn of their own.
   const lastMessage = messages[messages.length - 1]
@@ -377,10 +382,10 @@ export const ChatHistoryComponent: React.FC<ChatHistoryComponentProps> = ({
                     {fileChanges?.length
                       // The answer with lines where the agent changed files
                       ? splitAnswerAtChanges(displayContent, fileChanges).map((segment, i) => segment.kind === 'text'
-                        ? <AiMarkdown key={i} content={normalizeTurnSeparators(segment.text)} />
+                        ? <AiMarkdown key={i} content={normalizeTurnSeparators(segment.text)} onOpenFile={openWorkspaceFile} />
                         : <FileChangeGroup key={i} changes={segment.changes} onOpen={(change) => onOpenFileChange?.(change)} />
                       )
-                      : <AiMarkdown content={normalizeTurnSeparators(displayContent)} />}
+                      : <AiMarkdown content={normalizeTurnSeparators(displayContent)} onOpenFile={openWorkspaceFile} />}
                   </div>
                 )}
 
