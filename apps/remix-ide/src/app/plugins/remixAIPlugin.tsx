@@ -1022,7 +1022,7 @@ export class RemixAIPlugin extends Plugin {
   }
 
   /** One tool-free audit call: DeepAgent with prompt caching, or the remote inferencer. */
-  private async auditInference(systemPrompt: string, context: string, task: string, job: ChecklistAuditJob): Promise<{ text: string, model?: string }> {
+  private async auditInference(systemPrompt: string, context: string, task: string, job: ChecklistAuditJob): Promise<{ text: string, model?: string, truncated?: boolean }> {
     if (this.deepAgentEnabled && this.deepAgentInferencer) {
       await this.deepAgentManager.awaitReady()
       // The awaited rebuild may have torn the inferencer down; see answer().

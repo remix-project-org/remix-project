@@ -32,8 +32,11 @@ export interface ChecklistAuditJob {
   compileError?: string
 }
 
-/** A model answer, with the model that actually served it when the provider says so. */
-export type AuditAnswer = string | { text: string, model?: string }
+/**
+ * A model answer, with the model that actually served it when the provider
+ * says so, and `truncated` when it stopped at the output limit.
+ */
+export type AuditAnswer = string | { text: string, model?: string, truncated?: boolean }
 
 export interface ChecklistAuditIO {
   readFile: (path: string) => Promise<string>
@@ -107,8 +110,17 @@ const checklistTask = (checklist: string, items: string[], partial: boolean): st
 const answerText = (answer: AuditAnswer, served: Set<string>): string => {
   if (typeof answer === 'string') return answer.trim()
   if (answer?.model) served.add(answer.model)
+  // A cut-off report is not a report: fail it, so a checklist batch is split and retried.
+  if (answer?.truncated) throw new Error('the answer was cut off at the output limit')
   return (answer?.text ?? '').trim()
 }
+
+/**
+ * Items a checklist answer covered, counted by their Status lines (each item
+ * must have one). Counting catches a report that skipped items even when the
+ * provider did not say it was cut off.
+ */
+export const answeredItems = (body: string): number => (body.match(/\bstatus\s*:/gi) || []).length
 
 /** The "Model:" line, written by the harness: the models that served the calls, else the one requested. */
 const modelLine = (job: ChecklistAuditJob, served: Set<string>): string =>
@@ -144,6 +156,10 @@ export async function runChecklistAudit(job: ChecklistAuditJob, io: ChecklistAud
     try {
       const body = answerText(await io.audit(checklistTask(checklist, items, partial)), served)
       if (!body) throw new Error('empty answer')
+      // Only real items carry a Status box; a file with none is sent whole and not counted.
+      const expected = items.every(item => item.includes('**Status:**')) ? items.length : 0
+      const answered = answeredItems(body)
+      if (answered < expected) throw new Error(`answered ${answered} of ${expected} items`)
       return [body]
     } catch (e) {
       // Credit, auth and abort errors fail the same way on any size; splitting would only multiply them.

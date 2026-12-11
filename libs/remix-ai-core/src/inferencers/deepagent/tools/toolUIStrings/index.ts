@@ -32,7 +32,15 @@ export function resolveToolUIString(toolName: string, toolInput?: Record<string,
     return resolver(args)
   }
   const formattedName = formatToolName(toolName)
-  return `${formattedName.charAt(0).toUpperCase() + formattedName.slice(1)}...`
+  const name = formattedName.charAt(0).toUpperCase() + formattedName.slice(1)
+  // No label of its own: name what it acts on, in full, so the step says what happened.
+  const details = Object.entries(input)
+    .filter(([key, value]) => !BULKY_ARGS.has(key) && (typeof value === 'string' || typeof value === 'number') && String(value).trim())
+    .map(([, value]) => String(value).trim())
+  return details.length ? `${name}: ${details.join(' · ')}` : name
 }
 
-export { ToolUIStringRegistry, getFileName, truncateAddress, formatToolName } from './types'
+/** Arguments that carry whole documents (file contents, UI trees), not something a step label names. */
+const BULKY_ARGS = new Set(['content', 'contents', 'code', 'source', 'sources', 'tree', 'data', 'payload', 'messages', 'old_string', 'new_string', 'files'])
+
+export { ToolUIStringRegistry, truncateAddress, formatToolName } from './types'

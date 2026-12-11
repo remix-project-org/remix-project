@@ -54,9 +54,15 @@ export function lookupCatalogEntry(selection: Pick<ModelSelection, 'provider' | 
 
 const UNKNOWN_CONTEXT_MAX_OUTPUT_TOKENS = 8192
 
-function clampToContext(maxOutputTokens: number, contextWindow?: number): number {
+/**
+ * `advertised`: the backend named this model's own output limit. With an
+ * unknown window that limit is trusted as is; the 8192 cap is only for
+ * budgets the client guessed (auto routing, rows with no limit). Capping an
+ * advertised limit cut long answers such as audit passes off mid-report.
+ */
+function clampToContext(maxOutputTokens: number, contextWindow?: number, advertised = false): number {
   if (!contextWindow || contextWindow <= 0) {
-    return Math.min(maxOutputTokens, UNKNOWN_CONTEXT_MAX_OUTPUT_TOKENS)
+    return advertised ? maxOutputTokens : Math.min(maxOutputTokens, UNKNOWN_CONTEXT_MAX_OUTPUT_TOKENS)
   }
   // Never let the output budget eat the whole window — the prompt has to fit.
   return Math.min(maxOutputTokens, Math.floor(contextWindow / 2))
@@ -77,7 +83,7 @@ export function resolveModelParams(
   if (requestedMaxTokens && requestedMaxTokens > 0) {
     maxOutputTokens = Math.min(maxOutputTokens, requestedMaxTokens)
   }
-  maxOutputTokens = clampToContext(maxOutputTokens, contextWindow)
+  maxOutputTokens = clampToContext(maxOutputTokens, contextWindow, !!entry?.maxOutputTokens)
 
   const resolved: ResolvedModelParams = {
     maxOutputTokens,

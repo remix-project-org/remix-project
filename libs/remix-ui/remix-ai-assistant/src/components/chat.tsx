@@ -180,7 +180,7 @@ const AgentActivity: React.FC<{ msg: ChatMessage, live: boolean }> = ({ msg, liv
       {head && (
         <button type="button" className={`ai-activity-line ai-activity-toggle is-${head.state}`} aria-expanded={open} onClick={() => setOpen(!open)} data-id="ai-activity-toggle" title={open ? 'Hide the steps' : 'Show every step'}>
           <i className={ACTIVITY_ICONS[head.state]}></i>
-          <span className="text-truncate">{head.label}</span>
+          <span>{head.label}</span>
           <i className={`fas fa-chevron-${open ? 'down' : 'right'} ai-activity-chevron`}></i>
         </button>
       )}
