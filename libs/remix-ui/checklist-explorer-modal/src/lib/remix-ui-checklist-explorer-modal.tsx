@@ -747,7 +747,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
     try { model = await plugin?.call('remixAI', 'getSelectedModel') || undefined } catch (e) { /* no selection to report */ }
 
     // Not awaited: a run can take most of an hour and reports its own outcome in the chat.
-    Promise.resolve(plugin?.call('remixAI', 'run_checklist_audit', {
+    Promise.resolve(plugin?.call('remixAI', 'start_checklist_audit', {
       contract: contractName,
       file: matchTarget,
       checklistDir: contractDir,

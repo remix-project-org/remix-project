@@ -57,6 +57,8 @@ export interface PromptAreaProps {
   setShowModelSelector: React.Dispatch<React.SetStateAction<boolean>>
   themeTracker: any
   stopRequest: () => void
+  harnessWorking?: boolean
+  stopHarness?: () => void
   handleLoadSkills?: () => void
   usingOwnApiKey?: boolean
   aiRoute?: 'initializing' | 'agent' | 'tools' | 'chat'
@@ -113,6 +115,8 @@ export const PromptArea: React.FC<PromptAreaProps> = ({
   showModelSelector,
   setShowModelSelector,
   stopRequest,
+  harnessWorking,
+  stopHarness,
   selectedOllamaModel,
   usingOwnApiKey,
   aiRoute = 'chat',
@@ -751,6 +755,8 @@ export const PromptArea: React.FC<PromptAreaProps> = ({
               disabled={!composerReady}
               handleSend={send}
               handleCancel={stopRequest}
+              harnessWorking={harnessWorking}
+              handleStopHarness={stopHarness}
               showSignIn={needsSignIn}
               onSignIn={onSignIn}
               maintenanceMode={isMaintenanceMode}

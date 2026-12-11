@@ -38,7 +38,7 @@ const profile = {
     'clearCaches', 'cancelRequest',
     'getAllowedModels', 'setModelAccess',
     'isUsingOwnApiKey', 'getApiKeyStatus', 'fallbackToProxy',
-    'getRouteStatus', 'audit_category_match', 'run_checklist_audit', 'checklistAuditAction', 'getCompletionStatus'
+    'getRouteStatus', 'audit_category_match', 'run_checklist_audit', 'start_checklist_audit', 'checklistAuditAction', 'getCompletionStatus'
   ],
   events: [
     'modelChanged',
@@ -463,6 +463,10 @@ export class RemixAIPlugin extends Plugin {
     this.on('remixaiassistant' as any, 'stopRequested', (historyMessages?: Array<{ role: 'user' | 'assistant'; content: string }>) => {
       void this.cancelRequest(historyMessages)
     })
+    // The chat's Stop while an audit runs: cancel the run's model calls.
+    this.on('remixaiassistant' as any, 'harnessStopRequested', () => {
+      this.auditAborts.forEach(controller => controller.abort())
+    })
 
     await this.initialize()
     this.completionAgent = new CodeCompletionAgent(this)
@@ -872,6 +876,16 @@ export class RemixAIPlugin extends Plugin {
    * retry buttons and the audience picker are posted to the chat. `only`
    * re-audits just those checklists of a known job (a retry).
    */
+  /**
+   * Start a run and return at once. The engine runs one remixAI request at a
+   * time, so a caller awaiting a whole run would hold every other remixAI call
+   * (chat answers included) behind it for up to an hour.
+   */
+  start_checklist_audit(job: ChecklistAuditJob, only?: string[]): boolean {
+    void this.run_checklist_audit(job, only)
+    return true
+  }
+
   async run_checklist_audit(job: ChecklistAuditJob, only?: string[]): Promise<ChecklistAuditResult | null> {
     const key = jobKey(job)
     // A run in progress has no summary.md yet, so the modal offers to resume it;
@@ -881,6 +895,8 @@ export class RemixAIPlugin extends Plugin {
       return null
     }
     this.runningAudits.add(key)
+    const abort = new AbortController()
+    this.auditAborts.set(key, abort)
     const run = this.auditRun(job)
     run.outcome = undefined
     run.card = undefined
@@ -895,7 +911,9 @@ export class RemixAIPlugin extends Plugin {
         readFile: path => this.call('fileManager', 'readFile', path),
         writeFile: async (path, content) => { await this.call('fileManager', 'writeFile', path, content) },
         exists: path => this.call('fileManager', 'exists', path),
-        audit: task => this.auditInference(AUDIT_PASS_PROMPT, context, task).catch(e => {
+        audit: task => this.auditInference(AUDIT_PASS_PROMPT, context, task, abort.signal).catch(e => {
+          // Stopped by the user: end the run, nothing to report.
+          if (abort.signal.aborted) throw Object.assign(new Error('stopped by you'), { fatal: true })
           // Fewer items will not fix these, so the runner must not split on them.
           const status = e?.status ?? e?.response?.status
           if (e && typeof e === 'object' && (isInsufficientCreditsError(this.toAIError(e)) || status === 401 || status === 403 || e.name === 'AbortError')) {
@@ -905,9 +923,9 @@ export class RemixAIPlugin extends Plugin {
           }
           throw e
         }),
-        summarize: reports => this.auditInference(AUDIT_SUMMARY_PROMPT, `CONTRACT: ${job.contract} (${job.file})`, reports),
+        summarize: reports => this.auditInference(AUDIT_SUMMARY_PROMPT, `CONTRACT: ${job.contract} (${job.file})`, reports, abort.signal),
         progress: event => {
-          if ('stopped' in event) run.notes.push(`Stopped: ${event.stopped}`)
+          if ('stopped' in event) run.notes.push(abort.signal.aborted ? 'You stopped the audit. Retry below, or Resume in the audit window, continues where it stopped.' : `Stopped: ${event.stopped}`)
           else run.passes.set(event.pass, { state: event.state, detail: event.detail })
           this.showAuditRun(job)
         }
@@ -915,7 +933,10 @@ export class RemixAIPlugin extends Plugin {
     }).catch(e => {
       run.outcome = `**The audit of \`${job.contract}\` could not run:** ${e?.message || e}`
       return null
-    }).finally(() => this.runningAudits.delete(key))
+    }).finally(() => {
+      this.runningAudits.delete(key)
+      this.auditAborts.delete(key)
+    })
 
     if (result?.summaryPath) {
       run.outcome = `**Audit finished:** \`${result.summaryPath}\``
@@ -978,18 +999,24 @@ export class RemixAIPlugin extends Plugin {
 
   private showAuditRun(job: ChecklistAuditJob) {
     const run = this.auditRun(job)
-    const icon = { pending: '⬜', running: '⏳', done: '✅', failed: '❌' }
+    // 📄, not ✅: a finished pass means its report is written, not that the contract passed it.
+    const icon = { pending: '⬜', running: '●', done: '📄', failed: '❌' }
     const name = (pass: string) => pass === OPEN_ENDED_PASS ? 'Open-ended pass' : pass === 'summary' ? 'summary.md' : pass
-    const lines = [...run.passes].map(([pass, { state, detail }]) =>
-      `- ${icon[state]} ${name(pass)}${state === 'failed' && detail ? `: ${detail}` : state === 'running' ? ': running' : ''}`)
+    // <ins> survives the chat's markdown sanitizer; the chat colours it like its working dots.
+    const lines = [...run.passes].map(([pass, { state, detail }]) => state === 'running'
+      ? `- <ins>${icon.running} ${name(pass)}</ins>`
+      : `- ${icon[state]} ${name(pass)}${state === 'failed' && detail ? `: ${detail}` : state === 'done' ? ': report written' : ''}`)
     const head = `**Auditing \`${job.contract}\`**: ${job.checklists.length} checklist${job.checklists.length === 1 ? '' : 's'} and an open-ended pass, into \`${runFolder(job)}/\``
-    const stage = run.stage ? [`- ⏳ ${run.stage}: running`] : []
-    const text = [head, '', ...stage, ...lines, ...run.notes.map(note => `- ⚠️ ${note}`), ...(run.outcome ? ['', run.outcome] : [])].join('\n')
+    const stage = run.stage ? [`- <ins>${icon.running} ${run.stage}</ins>`] : []
     const working = this.runningAudits.has(jobKey(job))
+    // While the run goes, say that the list below is live.
+    const legend = working ? ['Each line updates as its pass runs', ''] : []
+    const text = [head, '', ...legend, ...stage, ...lines, ...run.notes.map(note => `- ⚠️ ${note}`), ...(run.outcome ? ['', run.outcome] : [])].join('\n')
     void this.call('remixaiassistant' as any, 'handleExternalMessage', text, run.card, auditMessageId(job.contract, job.run), working).catch(() => { /* assistant panel unavailable */ })
   }
 
   private runningAudits = new Set<string>()
+  private auditAborts = new Map<string, AbortController>()
 
   /** A click on a retry button or the audience picker posted by run_checklist_audit. */
   async checklistAuditAction(action: string, data?: Record<string, any>): Promise<void> {
@@ -1006,11 +1033,12 @@ export class RemixAIPlugin extends Plugin {
       void this.call('remixaiassistant' as any, 'handleExternalMessage', `That audit run is no longer in the workspace (\`audit_reports/${parsed?.key}\`), so it cannot be continued.`).catch(() => { /* panel unavailable */ })
       return
     }
+    // Not awaited: this is a remixAI request, and the engine would hold every other one behind the run.
     if (parsed.op === 'retry') {
-      await this.run_checklist_audit(job, parsed.checklist ? [parsed.checklist] : undefined)
+      void this.run_checklist_audit(job, parsed.checklist ? [parsed.checklist] : undefined)
     } else if (parsed.op === 'audience') {
       const audience = AUDIT_REPORT_AUDIENCES.find(a => a.slug === data?.audience)
-      if (audience) await this.writeAuditAudience(job, audience)
+      if (audience) void this.writeAuditAudience(job, audience)
     }
   }
 
@@ -1073,11 +1101,11 @@ export class RemixAIPlugin extends Plugin {
   }
 
   /** One tool-free audit call: DeepAgent with prompt caching, or the remote inferencer. */
-  private async auditInference(systemPrompt: string, context: string, task: string): Promise<{ text: string, model?: string, truncated?: boolean }> {
+  private async auditInference(systemPrompt: string, context: string, task: string, signal?: AbortSignal): Promise<{ text: string, model?: string, truncated?: boolean }> {
     if (this.deepAgentEnabled && this.deepAgentInferencer) {
       await this.deepAgentManager.awaitReady()
       // The awaited rebuild may have torn the inferencer down; see answer().
-      if (this.deepAgentInferencer) return this.deepAgentInferencer.audit_inference(systemPrompt, context, task)
+      if (this.deepAgentInferencer) return this.deepAgentInferencer.audit_inference(systemPrompt, context, task, signal)
     }
     const option = { ...GenerationParams, stream: false, stream_result: false, return_stream_response: false }
     const text = await this.remoteInferencer.basic_prompt(`${systemPrompt}\n\n${context}\n\n${task}`, option)

@@ -356,7 +356,7 @@ export const ChatHistoryComponent: React.FC<ChatHistoryComponentProps> = ({
           }
 
           return (
-            <div key={msg.id} className="ai-turn-ai" data-id="ai-response-chat-bubble-section">
+            <div key={msg.id} className={`ai-turn-ai${msg.working ? ' is-working' : ''}`} data-id="ai-response-chat-bubble-section">
               {msg.role === 'assistant' && <AssistantHead theme={theme} />}
               <div className="ai-turn-body">
                 {/* Finished: "Used N tools" above the answer. Live: under it, next to the dots. */}

@@ -3643,6 +3643,8 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
           isStreaming={isStreaming}
           handleSend={handleSend}
           stopRequest={stopRequest}
+          harnessWorking={messages.some(m => m.working)}
+          stopHarness={() => (props.plugin as any).stopHarness()}
           handleSetModel={handleSetModel}
           handleGenerateWorkspace={handleGenerateWorkspace}
           dispatchActivity={dispatchActivity as any}

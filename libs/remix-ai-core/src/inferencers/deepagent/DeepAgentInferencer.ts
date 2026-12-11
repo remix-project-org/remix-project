@@ -713,7 +713,7 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
    * provider bills it once. Pinned model, like structured_inference: audit
    * verdicts never come from a fallback.
    */
-  async audit_inference(systemPrompt: string, sharedContext: string, task: string): Promise<{ text: string, model?: string, truncated?: boolean }> {
+  async audit_inference(systemPrompt: string, sharedContext: string, task: string, signal?: AbortSignal): Promise<{ text: string, model?: string, truncated?: boolean }> {
     if (!this.model) {
       throw new DeepAgentError(
         'Model not initialized',
@@ -729,7 +729,8 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
     })
     // A connection that stays open with no data would hold the audit forever. A
     // TimeoutError (not an AbortError) is not fatal: the runner splits and retries.
-    const response = await model.invoke([system, new HumanMessage(task)], { signal: AbortSignal.timeout(AUDIT_CALL_TIMEOUT_MS) })
+    const timeout = AbortSignal.timeout(AUDIT_CALL_TIMEOUT_MS)
+    const response = await model.invoke([system, new HumanMessage(task)], { signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
     const metadata: any = response?.response_metadata
     // 'length' (OpenRouter, Ollama) or 'max_tokens' (Anthropic, Bedrock): the answer hit the output limit.
     const finish = metadata?.finish_reason ?? metadata?.stop_reason ?? metadata?.stopReason ?? metadata?.done_reason

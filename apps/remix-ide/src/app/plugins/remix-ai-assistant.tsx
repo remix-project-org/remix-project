@@ -20,7 +20,7 @@ const profile = {
   version: packageJson.version,
   maintainedBy: 'Remix',
   permission: true,
-  events: ['toolApprovalResponse', 'stopRequested', 'aiModeChanged', 'chatEngaged'],
+  events: ['toolApprovalResponse', 'stopRequested', 'harnessStopRequested', 'aiModeChanged', 'chatEngaged'],
   methods: ['chatPipe', 'handleExternalMessage', 'getProfile', 'deleteConversation','loadConversations', 'newConversation', 'archiveConversation', 'respondToToolApproval', 'stopRequest', 'submitChatInput', 'refineQueuedConversationTitle', 'maximizePanel', 'restorePanel', 'isAIModeActive', 'focusChatInput']
 }
 
@@ -515,6 +515,11 @@ export class RemixAIAssistant extends ViewPlugin {
    */
   stopRequest(historyMessages?: Array<{ role: 'user' | 'assistant'; content: string }>): void {
     this.emit('stopRequested', historyMessages)
+  }
+
+  /** Stop a running harness (an audit run). An event, like stopRequest, so it never waits behind remixAI's request queue. */
+  stopHarness(): void {
+    this.emit('harnessStopRequested')
   }
 
   async autoArchiveCheck() {
