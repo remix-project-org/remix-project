@@ -204,4 +204,3 @@ export function frontierAlternativesFor(
   return selectFrontierModels(models, limit, random)
 }
 
-export { isAutoModelId }

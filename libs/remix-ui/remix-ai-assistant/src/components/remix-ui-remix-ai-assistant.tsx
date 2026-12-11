@@ -88,11 +88,11 @@ export interface RemixUiRemixAiAssistantProps {
  * long-running harness keeps one message for its progress instead of
  * posting a new one per step. A fresh payload makes its buttons live again.
  */
-function upsertAssistantMessage(prev: ChatMessage[], text: string, uiComponent?: any, id?: string, timestamp = Date.now()): ChatMessage[] {
+function upsertAssistantMessage(prev: ChatMessage[], text: string, uiComponent?: any, id?: string, timestamp = Date.now(), working?: boolean): ChatMessage[] {
   const at = id ? prev.findIndex(m => m.id === id) : -1
-  if (at === -1) return [...prev, { id: id || crypto.randomUUID(), role: 'assistant', content: text, timestamp, sentiment: 'none', uiComponent }]
+  if (at === -1) return [...prev, { id: id || crypto.randomUUID(), role: 'assistant', content: text, timestamp, sentiment: 'none', uiComponent, working }]
   const next = [...prev]
-  next[at] = { ...prev[at], content: text, uiComponent, uiComponentStale: false }
+  next[at] = { ...prev[at], content: text, uiComponent, uiComponentStale: false, working }
   return next
 }
 
@@ -102,8 +102,8 @@ export interface RemixUiRemixAiAssistantHandle {
   submitCurrentInput: () => Promise<void>
   /** Focus the prompt; `highlight` also plays the one-shot spotlight around the prompt box */
   focusInput: (options?: { highlight?: boolean }) => void
-  /** `uiComponent` attaches a generative-UI payload, e.g. harness retry buttons; `id` updates that message in place */
-  addAssistantMessage: (text: string, uiComponent?: any, id?: string) => void
+  /** `uiComponent` attaches a generative-UI payload, e.g. harness retry buttons; `id` updates that message in place; `working` shows the working dots under it */
+  addAssistantMessage: (text: string, uiComponent?: any, id?: string, working?: boolean) => void
   clearChat: () => void
   /** Returns current chat history array */
   getHistory: () => ChatMessage[]
@@ -432,7 +432,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   useEffect(() => {
     const external = props.plugin.externalMessage
     if (external?.text) {
-      setMessages(prev => upsertAssistantMessage(prev, external.text, external.uiComponent, external.id, external.timestamp))
+      setMessages(prev => upsertAssistantMessage(prev, external.text, external.uiComponent, external.id, external.timestamp, external.working))
       props.plugin.externalMessage = null
     }
   }, [props.plugin.externalMessage])
@@ -440,7 +440,8 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   // Sync messages when initialMessages changes (e.g., when loading a different conversation)
   useEffect(() => {
     if (props.initialMessages) {
-      setMessages(props.initialMessages)
+      // A saved conversation has no harness still running on it: no stale working dots.
+      setMessages(props.initialMessages.map(m => (m.working ? { ...m, working: false } : m)))
     }
   }, [props.initialMessages])
 
@@ -3344,9 +3345,9 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
         }
         box.addEventListener('animationend', done)
       },
-      addAssistantMessage: (text: string, uiComponent?: any, id?: string) => {
+      addAssistantMessage: (text: string, uiComponent?: any, id?: string, working?: boolean) => {
         if (!text) return
-        setMessages(prev => upsertAssistantMessage(prev, text, uiComponent, id))
+        setMessages(prev => upsertAssistantMessage(prev, text, uiComponent, id, Date.now(), working))
       },
       clearChat: () => {
         setMessages([])

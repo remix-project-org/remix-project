@@ -9,8 +9,6 @@
  *
  */
 
-import { findModel, type AIModel } from '../types/models'
-
 /** Structural shape of a checklist node — either a leaf item or a category. */
 export interface AuditChecklistNode {
   category?: string
@@ -338,45 +336,9 @@ export function computeLoadedCategories(data: AuditChecklistNode[] | undefined, 
 const baseName = (entry: string): string => entry.split('/').filter(Boolean).pop() ?? entry
 
 /**
- * The model picked for audits in the audit window. Saved apart from the chat
- * picker, which resets to Auto on reload, so an audit never silently runs on
- * whatever the chat was last switched to.
+ * Id of the one chat message that shows an audit run's progress, shared by the
+ * audit window (its first line) and the harness (every update after it).
  */
-export const AUDIT_MODEL_STORAGE_KEY = 'remix.audit.model'
-
-export function loadAuditModel(): { id: string, provider: string } | null {
-  try {
-    const saved = JSON.parse(localStorage.getItem(AUDIT_MODEL_STORAGE_KEY) || 'null')
-    return typeof saved?.id === 'string' && typeof saved?.provider === 'string' ? saved : null
-  } catch (e) {
-    return null
-  }
-}
-
-export function saveAuditModel(model: { id: string, provider: string }): void {
-  try { localStorage.setItem(AUDIT_MODEL_STORAGE_KEY, JSON.stringify({ id: model.id, provider: model.provider })) } catch (e) { /* storage blocked: the pick lasts this session */ }
-}
-
-/**
- * The catalogue entry for the audit's model. `missing` when the catalogue no
- * longer has it (renamed, removed): the caller says so and uses the chat
- * model. `unavailable` carries the reason to show: the backend's outage
- * message, or the plan limit.
- */
-export function resolveAuditModel(models: ReadonlyArray<AIModel>, id: string, provider: string):
-  { kind: 'model', model: AIModel } | { kind: 'missing' } | { kind: 'unavailable', message: string } {
-  const model = findModel(models, id, provider)
-  if (!model) return { kind: 'missing' }
-  if (model.available !== false) return { kind: 'model', model }
-  const name = model.displayName || model.id
-  return {
-    kind: 'unavailable',
-    message: model.reason === 'model_unavailable'
-      ? `${name} is unavailable right now: ${model.unavailableMessage}. Pick another model in the audit window.`
-      : `${name} is not available on your plan. Pick another model in the audit window.`
-  }
-}
-
 export const auditMessageId = (contract: string, run: string): string => `audit-run:${contract}/${run}`
 
 /** A new run folder name, `run-YYYY-MM-DD-HHMMSS` in local time. */

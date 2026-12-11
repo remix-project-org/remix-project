@@ -713,17 +713,14 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
    * provider bills it once. Pinned model, like structured_inference: audit
    * verdicts never come from a fallback.
    */
-  async audit_inference(systemPrompt: string, sharedContext: string, task: string, selection?: Pick<ModelSelection, 'provider' | 'modelId' | 'routeProvider'>): Promise<{ text: string, model?: string, truncated?: boolean }> {
+  async audit_inference(systemPrompt: string, sharedContext: string, task: string): Promise<{ text: string, model?: string, truncated?: boolean }> {
     if (!this.model) {
       throw new DeepAgentError(
         'Model not initialized',
         DeepAgentErrorType.INITIALIZATION_FAILED
       )
     }
-    // The audit's own model when one was picked for it, so the chat picker never decides what audits.
-    const model = selection
-      ? await createModelInstance({ ...this.modelSelection, ...selection, fallbacks: false }, DAPP_MAX_TOKENS, this.userApiKeys)
-      : await this.pinnedModel()
+    const model = await this.pinnedModel()
     const system = new SystemMessage({
       content: [
         { type: 'text', text: systemPrompt },

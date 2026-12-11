@@ -91,7 +91,7 @@ export const WORKFLOWS: Workflow[] = [
       }
       await compile(page, file)
       // The harness the audit window starts: one pass per checklist plus the
-      // open-ended pass (MEASURED_AUDIT_PASSES in ai-task-costs.ts), then summary.md. It resolves when the run ends.
+      // open-ended pass, then summary.md. It resolves when the run ends.
       const result = await ideCall(page, 'remixAI', 'run_checklist_audit', {
         contract: fixture.name,
         file,

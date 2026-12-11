@@ -47,7 +47,7 @@ export class RemixAIAssistant extends ViewPlugin {
   event: any
   chatRef: React.RefObject<RemixUiRemixAiAssistantHandle>
   history: ChatMessage[] = []
-  externalMessage: { text: string, timestamp: number, uiComponent?: any, id?: string } | null = null
+  externalMessage: { text: string, timestamp: number, uiComponent?: any, id?: string, working?: boolean } | null = null
   storageManager: ChatHistoryStorageManager | null = null
   /** Title refinement deferred until the user's own turn has finished. */
   private pendingTitleRefinement: { conversationId: string; prompt: string } | null = null
@@ -633,15 +633,18 @@ export class RemixAIAssistant extends ViewPlugin {
     this.renderComponent()
   }
 
-  /** `id`: update the message with that id in place (e.g. an audit's progress) instead of adding one. */
-  handleExternalMessage = (message: string, uiComponent?: any, id?: string) => {
+  /**
+   * `id`: update the message with that id in place (e.g. an audit's progress) instead of adding one.
+   * `working`: the sender is still busy on it, so the chat shows its working dots under it.
+   */
+  handleExternalMessage = (message: string, uiComponent?: any, id?: string, working?: boolean) => {
     if (!message) return
     if (this.chatRef?.current) {
-      this.chatRef.current.addAssistantMessage(message, uiComponent, id)
+      this.chatRef.current.addAssistantMessage(message, uiComponent, id, working)
       return
     }
     // Not mounted yet — queue it; the component drains this on mount.
-    this.externalMessage = { text: message, timestamp: Date.now(), uiComponent, id }
+    this.externalMessage = { text: message, timestamp: Date.now(), uiComponent, id, working }
     this.renderComponent()
   }
 

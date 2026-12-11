@@ -13,7 +13,7 @@ import { buildAuditMatchSchema, buildAuditMatchPrompt, filterAuditMatches, parse
 import type { AuditMatchRequest, AuditMatchResult } from '@remix/remix-ai-core';
 import { runChecklistAudit, loadChecklistAuditJob, jobKey, auditPasses, OPEN_ENDED_PASS, runFolder, reportPath, summaryPath, HARNESS_ACTION_PREFIX, ContractSkeletonExtractor, runSlitherScan, AUDIT_PASS_PROMPT, AUDIT_SUMMARY_PROMPT, AUDIT_AUDIENCE_PROMPT } from '@remix/remix-ai-core';
 import type { ChecklistAuditJob, ChecklistAuditResult } from '@remix/remix-ai-core';
-import { AUDIT_REPORT_AUDIENCES, resolveAuditModel, auditMessageId } from '@remix/remix-ai-core/audit-taxonomy';
+import { AUDIT_REPORT_AUDIENCES, auditMessageId } from '@remix/remix-ai-core/audit-taxonomy';
 import { isDependencyPath } from '@remix/remix-ai-core/slither';
 import axios from 'axios';
 import { endpointUrls } from "@remix-endpoints-helper"
@@ -892,7 +892,7 @@ export class RemixAIPlugin extends Plugin {
         readFile: path => this.call('fileManager', 'readFile', path),
         writeFile: async (path, content) => { await this.call('fileManager', 'writeFile', path, content) },
         exists: path => this.call('fileManager', 'exists', path),
-        audit: task => this.auditInference(AUDIT_PASS_PROMPT, context, task, job).catch(e => {
+        audit: task => this.auditInference(AUDIT_PASS_PROMPT, context, task).catch(e => {
           // Fewer items will not fix these, so the runner must not split on them.
           const status = e?.status ?? e?.response?.status
           if (e && typeof e === 'object' && (isInsufficientCreditsError(this.toAIError(e)) || status === 401 || status === 403 || e.name === 'AbortError')) {
@@ -902,7 +902,7 @@ export class RemixAIPlugin extends Plugin {
           }
           throw e
         }),
-        summarize: reports => this.auditInference(AUDIT_SUMMARY_PROMPT, `CONTRACT: ${job.contract} (${job.file})`, reports, job),
+        summarize: reports => this.auditInference(AUDIT_SUMMARY_PROMPT, `CONTRACT: ${job.contract} (${job.file})`, reports),
         progress: event => {
           if ('stopped' in event) run.notes.push(`Stopped: ${event.stopped}`)
           else run.passes.set(event.pass, { state: event.state, detail: event.detail })
@@ -976,7 +976,8 @@ export class RemixAIPlugin extends Plugin {
       `- ${icon[state]} ${name(pass)}${state === 'failed' && detail ? `: ${detail}` : state === 'running' ? ': running' : ''}`)
     const head = `**Auditing \`${job.contract}\`**: ${job.checklists.length} checklist${job.checklists.length === 1 ? '' : 's'} and an open-ended pass, into \`${runFolder(job)}/\``
     const text = [head, '', ...lines, ...run.notes.map(note => `- ⚠️ ${note}`), ...(run.outcome ? ['', run.outcome] : [])].join('\n')
-    void this.call('remixaiassistant' as any, 'handleExternalMessage', text, run.card, auditMessageId(job.contract, job.run)).catch(() => { /* assistant panel unavailable */ })
+    const working = this.runningAudits.has(jobKey(job))
+    void this.call('remixaiassistant' as any, 'handleExternalMessage', text, run.card, auditMessageId(job.contract, job.run), working).catch(() => { /* assistant panel unavailable */ })
   }
 
   private runningAudits = new Set<string>()
@@ -1024,6 +1025,8 @@ export class RemixAIPlugin extends Plugin {
       const scan = await runSlitherScan(this as any, job.file)
       if (scan.ok === false) {
         slither = `Slither failed: ${scan.error}`
+        // Said right away, not only in the run's message: the audit goes on without static analysis.
+        void this.call('notification' as any, 'toast', `Slither failed on ${job.file}: ${scan.error}. The audit continues without static analysis.`).catch(() => { /* notifications unavailable */ })
         this.auditNote(job, `Slither failed: ${scan.error}. The audit continues without static analysis (Remix runs Slither on the compiled sources with imports made relative; the repo's slither.config.json, remappings and foundry.toml are not used).`)
       } else {
         const { findings, dependencyCount, omitted } = scan.brief
@@ -1039,47 +1042,36 @@ export class RemixAIPlugin extends Plugin {
 
   private async writeAuditAudience(job: ChecklistAuditJob, audience: { label: string, slug: string }): Promise<void> {
     const path = `${runFolder(job)}/summary_${audience.slug}.md`
+    // Busy like a run: the run's message shows its working dots, and no retry starts meanwhile.
+    const key = jobKey(job)
+    this.runningAudits.add(key)
+    this.showAuditRun(job)
     await this.withAssistantGate(Features.AI_AUDITOR, async () => {
       const reports = await Promise.all([summaryPath(job), ...auditPasses(job).map(c => reportPath(job, c))]
         .map(async p => `## ${p}\n\n${await this.call('fileManager', 'readFile', p)}`))
-      const text = (await this.auditInference(AUDIT_AUDIENCE_PROMPT, reports.join('\n\n---\n\n'), `Write the version for: ${audience.label}`, job)).text?.trim()
+      const text = (await this.auditInference(AUDIT_AUDIENCE_PROMPT, reports.join('\n\n---\n\n'), `Write the version for: ${audience.label}`)).text?.trim()
       if (!text) throw new Error('empty answer')
       await this.call('fileManager', 'writeFile', path, text)
       if (!(await this.call('fileManager', 'exists', path))) throw new Error('the file was not found on disk after writing it')
       this.auditNote(job, `Wrote \`${path}\`.`)
     }).catch(e => { this.auditNote(job, `Could not write \`${path}\`: ${e?.message || e}`) })
+      .finally(() => {
+        this.runningAudits.delete(key)
+        this.showAuditRun(job)
+      })
   }
 
   /** One tool-free audit call: DeepAgent with prompt caching, or the remote inferencer. */
-  private async auditInference(systemPrompt: string, context: string, task: string, job: ChecklistAuditJob): Promise<{ text: string, model?: string, truncated?: boolean }> {
+  private async auditInference(systemPrompt: string, context: string, task: string): Promise<{ text: string, model?: string, truncated?: boolean }> {
     if (this.deepAgentEnabled && this.deepAgentInferencer) {
       await this.deepAgentManager.awaitReady()
       // The awaited rebuild may have torn the inferencer down; see answer().
-      if (this.deepAgentInferencer) return this.deepAgentInferencer.audit_inference(systemPrompt, context, task, await this.auditModelSelection(job))
+      if (this.deepAgentInferencer) return this.deepAgentInferencer.audit_inference(systemPrompt, context, task)
     }
     const option = { ...GenerationParams, stream: false, stream_result: false, return_stream_response: false }
     const text = await this.remoteInferencer.basic_prompt(`${systemPrompt}\n\n${context}\n\n${task}`, option)
     return { text: typeof text === 'string' ? text : String(text ?? '') }
   }
-
-  /** The model picked for this audit in the modal, independent of the chat picker; undefined keeps the chat model. */
-  private async auditModelSelection(job: ChecklistAuditJob) {
-    if (!job.model || !job.modelProvider || job.modelProvider === 'ollama') return undefined
-    const models: AIModel[] = await this.call('assistantState' as any, 'getAvailableModels').catch(() => [])
-    const found = resolveAuditModel(models, job.model, job.modelProvider)
-    if (found.kind === 'unavailable') throw Object.assign(new Error(found.message), { fatal: true })
-    if (found.kind === 'missing') {
-      // Say it once per run, so a renamed model never audits on the chat model unnoticed.
-      if (!this.auditModelWarned.has(jobKey(job))) {
-        this.auditModelWarned.add(jobKey(job))
-        this.auditNote(job, `The audit model \`${job.model}\` is no longer in the model list, so this audit runs on the chat model. Pick another model in the audit window.`)
-      }
-      return undefined
-    }
-    return { provider: found.model.provider, modelId: found.model.id, routeProvider: found.model.routeProvider }
-  }
-
-  private auditModelWarned = new Set<string>()
 
   async code_generation(prompt: string, params: IParams=CompletionParams): Promise<any> {
     return this.withAssistantGate(this.getSelectedModelRequiredFeature(), async () => {

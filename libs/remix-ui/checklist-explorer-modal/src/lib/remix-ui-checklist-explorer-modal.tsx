@@ -10,13 +10,9 @@ import {
   unfinishedRunProgress,
   newRunId,
   auditMessageId,
-  loadAuditModel,
-  saveAuditModel,
   AuditMatch,
   AuditMatchResult
 } from '@remix/remix-ai-core/audit-taxonomy'
-import { selectFrontierModels, isAutoModelId } from '@remix/remix-ai-core/model-tiers'
-import { auditCreditEstimate } from '@remix-ui/plan-manager'
 import {
   ChecklistItem,
   ChecklistCategory,
@@ -81,13 +77,6 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set())
   const [loadedCategories, setLoadedCategories] = useState<Set<string>>(new Set())
   const [wizardStep, setWizardStep] = useState<'browse' | 'confirm' | 'saving'>('browse')
-  /**
-   * The audit's own model, kept apart from the chat picker (which resets to
-   * Auto on reload) and saved, so AI match or a chat switch never decides
-   * which model audits. Auto is not offered: it often routes to a small model.
-   */
-  const [auditModels, setAuditModels] = useState<any[]>([])
-  const [auditModelKey, setAuditModelKey] = useState<string>('')
   /**
    * The contract's latest audit run, when it stopped before writing summary.md.
    * Offered as "Resume" so a restart continues where it stopped instead of
@@ -548,39 +537,6 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
     return subCategory ? countTotalItems(subCategory.data) : 0
   }
 
-  const auditModelKeyOf = (m: { id: string, provider: string }) => `${m.provider}::${m.id}`
-
-  useEffect(() => {
-    if (!isOpen || !isAuditMode || !plugin) return
-    let cancelled = false
-    ;(async () => {
-      try {
-        const models: any[] = (await plugin.call('assistantState', 'getAvailableModels')) || []
-        const options = models.filter(m => m.available !== false && m.provider !== 'ollama' && !isAutoModelId(m.id))
-        const currentId = await plugin.call('remixAI', 'getSelectedModel').catch(() => '')
-        const saved = loadAuditModel()
-        const pick = (saved && options.find(m => m.id === saved.id && m.provider === saved.provider)) ||
-          (isAutoModelId(currentId) ? selectFrontierModels(options, 1, () => 0)[0] : options.find(m => m.id === currentId)) ||
-          options[0]
-        if (cancelled) return
-        setAuditModels(options)
-        setAuditModelKey(pick ? auditModelKeyOf(pick) : '')
-      } catch (e) { /* catalogue unavailable: the audit runs on the chat model */ }
-    })()
-    return () => { cancelled = true }
-  }, [isOpen, isAuditMode])
-
-  const auditModel = auditModels.find(m => auditModelKeyOf(m) === auditModelKey)
-  const creditEstimate = auditModel && auditScopePaths.length ? auditCreditEstimate(auditScopePaths.length, auditModel.id) : null
-
-  const pickAuditModel = (key: string) => {
-    setAuditModelKey(key)
-    const model = auditModels.find(m => auditModelKeyOf(m) === key)
-    if (!model) return
-    saveAuditModel(model)
-    trackMatomoEvent(plugin, { category: 'ai', action: 'remixAI', name: 'audit_model_pick', value: key, isClick: true })
-  }
-
   const handleLoadSelected = () => {
     if (selectedCategories.size === 0) return
     // The contract names the folder, so it is required before anything is written.
@@ -789,8 +745,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
       checklistDir: contractDir,
       checklists: auditScopePaths.map(categoryFileToken),
       run: runId,
-      model: auditModel?.id || model,
-      modelProvider: auditModel?.provider,
+      model,
       compileError: compiled.ok ? undefined : compiled.reason || 'unknown error'
     })).catch(e => plugin?.call('remixaiassistant', 'handleExternalMessage', `The audit could not start: ${e instanceof Error ? e.message : String(e)}`, undefined, auditMessageId(contractName, runId)).catch(() => { /* panel unavailable */ }))
   }
@@ -1004,31 +959,6 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
                   </span>
                 )}
               </div>
-              {isAuditMode && auditModels.length > 0 && (
-                <div className="checklist-explorer-target-bar d-flex flex-row align-items-center gap-2" data-id="checklist-explorer-audit-model-bar">
-                  <span className="checklist-explorer-target-label text-nowrap">
-                    <i className="fa-solid fa-microchip me-1" aria-hidden="true"></i>
-                    Audit model
-                  </span>
-                  <div className="align-self-center" style={{ width: '13rem' }}>
-                    <Select
-                      id="checklist-explorer-audit-model"
-                      ariaLabel="Model the audit runs on"
-                      value={auditModelKey}
-                      onChange={pickAuditModel}
-                      searchable
-                      portal
-                      title="The audit runs on this model, whatever the chat model is. Your pick is saved."
-                      options={auditModels.map(m => ({ value: auditModelKeyOf(m), label: m.displayName || m.id, searchText: `${m.displayName || ''} ${m.id}` }))}
-                    />
-                  </div>
-                  <span className="checklist-explorer-target-hint text-truncate" data-id="checklist-explorer-audit-estimate">
-                    {creditEstimate
-                      ? `≈ ${creditEstimate.low.toLocaleString()}–${creditEstimate.high.toLocaleString()} credits for ${auditScopePaths.length} checklist${auditScopePaths.length === 1 ? '' : 's'} (larger contracts cost more)`
-                      : 'no measured credit cost for this model yet'}
-                  </span>
-                </div>
-              )}
             </div>
           )}
           <button

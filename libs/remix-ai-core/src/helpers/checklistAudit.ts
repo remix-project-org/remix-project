@@ -25,9 +25,8 @@ export interface ChecklistAuditJob {
   /** Checklist file names without .md. */
   checklists: string[]
   run: string
-  /** The model picked for the audit, sent with every pass whatever the chat picker says. */
+  /** The model requested for the audit (the chat model), for report headers when the served one is unknown. */
   model?: string
-  modelProvider?: string
   /** Why the contract did not compile, when it did not. */
   compileError?: string
 }

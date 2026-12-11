@@ -294,6 +294,7 @@ export const ChatHistoryComponent: React.FC<ChatHistoryComponentProps> = ({
             (msg.todos && msg.todos.length > 0) ||
             msg.dappUpdateReview?.status === 'pending' ||
             msg.uiComponent ||
+            msg.working ||
             msg.error ||
             msg.stopped ||
             msg.toolSteps?.some(step => step.kind === 'decision')
@@ -443,6 +444,8 @@ export const ChatHistoryComponent: React.FC<ChatHistoryComponentProps> = ({
                 {msg.role === 'assistant' && isLive && <AgentActivity msg={msg} live />}
 
                 {isLast && (isLive || showThinking) && (pendingApprovalCount > 0 ? <WaitingForApproval count={pendingApprovalCount} /> : <ThinkingDots />)}
+                {/* A harness still working on this message (an audit run): its own dots, wherever the message sits */}
+                {msg.working && !(isLast && (isLive || showThinking)) && <ThinkingDots />}
 
                 {msg.role === 'assistant' && hasContent && !isLive && (
                   <div className="ai-answer-actions">
