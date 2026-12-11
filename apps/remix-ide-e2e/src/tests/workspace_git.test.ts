@@ -275,6 +275,19 @@ module.exports = {
       .click('[data-id="modalDialogCustomPromptTextClone"]')
       .setValue('[data-id="modalDialogCustomPromptTextClone"]', 'https://github.com/bunsenstraat/test-branch-submodule')
       .click('[data-id="fileSystem-modal-footer-ok-react"]')
+      // Wait for the FIRST clone to FULLY complete before starting the second one.
+      // Cloning writes to the global current-workspace pointer; starting a second clone
+      // while the first is still running redirects the first clone's writes and leaves its
+      // workspace (test-branch-submodule) without a .git — concurrent-clone corruption that
+      // is reliably hit in CI (slower) but usually missed locally.
+      .waitForElementContainsText('[data-id="workspacesSelect"]', 'test-branch-submodule')
+      .waitForElementVisible({
+        selector: '*[data-id="treeViewLitreeViewItem.git"]',
+        timeout: 240000
+      })
+      .waitForElementVisible('[data-id="treeViewLitreeViewItemREADME.md"]')
+      .pause(2000)
+      .click('*[data-id="tabs-component"] *[data-id="home"]')
       .waitForElementVisible('[data-id="landingPageImportFromGitHubButton"]')
       .click('[data-id="landingPageImportFromGitHubButton"]')
       .waitForElementVisible('[data-id="fileSystemModalDialogContainer-react"]')
