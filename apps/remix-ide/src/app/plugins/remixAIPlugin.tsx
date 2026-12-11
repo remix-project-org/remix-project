@@ -887,7 +887,10 @@ export class RemixAIPlugin extends Plugin {
     this.showAuditRun(job)
 
     const result = await this.withAssistantGate(Features.AI_AUDITOR, async () => {
-      const context = await this.checklistAuditContext(job)
+      // Slither can take up to two minutes before the first pass starts: show that step too.
+      run.stage = job.compileError ? undefined : 'Running Slither'
+      this.showAuditRun(job)
+      const context = await this.checklistAuditContext(job).finally(() => { run.stage = undefined })
       return runChecklistAudit(job, {
         readFile: path => this.call('fileManager', 'readFile', path),
         writeFile: async (path, content) => { await this.call('fileManager', 'writeFile', path, content) },
@@ -922,7 +925,8 @@ export class RemixAIPlugin extends Plugin {
           type: 'form',
           action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'audience', key }),
           submitLabel: 'Write it',
-          children: [{ type: 'radio_group', name: 'audience', label: 'Reader', required: true, options: AUDIT_REPORT_AUDIENCES.map(a => ({ label: a.label, value: a.slug })) }]
+          // Always a way out: "No thanks" closes the card and writes nothing.
+          children: [{ type: 'radio_group', name: 'audience', label: 'Reader', required: true, options: [...AUDIT_REPORT_AUDIENCES.map(a => ({ label: a.label, value: a.slug })), { label: 'No thanks', value: 'none' }]}]
         }
       }
     } else if (result) {
@@ -934,14 +938,18 @@ export class RemixAIPlugin extends Plugin {
           direction: 'column',
           gap: 1,
           // A stopped run (credits, auth) gets one button: the run skips every pass already reported.
-          children: result.failed.some(f => f.error.startsWith('not started:'))
-            ? [{ type: 'button', style: 'primary', label: `Retry the ${result.failed.length} remaining passes`, action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'retry', key }) }]
-            : result.failed.map(f => ({
-              type: 'button',
-              style: 'primary',
-              label: f.checklist === 'summary' ? 'Retry the summary' : f.checklist === OPEN_ENDED_PASS ? 'Retry the open-ended pass' : `Retry ${f.checklist}`,
-              action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'retry', key, checklist: f.checklist })
-            }))
+          children: [
+            ...(result.failed.some(f => f.error.startsWith('not started:'))
+              ? [{ type: 'button', style: 'primary', label: `Retry the ${result.failed.length} remaining passes`, action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'retry', key }) }]
+              : result.failed.map(f => ({
+                type: 'button',
+                style: 'primary',
+                label: f.checklist === 'summary' ? 'Retry the summary' : f.checklist === OPEN_ENDED_PASS ? 'Retry the open-ended pass' : `Retry ${f.checklist}`,
+                action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'retry', key, checklist: f.checklist })
+              }))),
+            // Always a way out; the modal's Resume still finishes the run later.
+            { type: 'button', style: 'secondary', label: 'Not now', action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'dismiss', key }) }
+          ]
         }
       }
     }
@@ -950,13 +958,13 @@ export class RemixAIPlugin extends Plugin {
   }
 
   /** Each run's progress message: every pass with its state, notes, then the outcome and its buttons. */
-  private auditRuns = new Map<string, { passes: Map<string, { state: 'pending' | 'running' | 'done' | 'failed', detail?: string }>, notes: string[], outcome?: string, card?: any }>()
+  private auditRuns = new Map<string, { passes: Map<string, { state: 'pending' | 'running' | 'done' | 'failed', detail?: string }>, notes: string[], stage?: string, outcome?: string, card?: any }>()
 
   private auditRun(job: ChecklistAuditJob) {
     const key = jobKey(job)
     let run = this.auditRuns.get(key)
     if (!run) {
-      run = { passes: new Map([...auditPasses(job), 'summary'].map(pass => [pass, { state: 'pending' as const }])), notes: [] }
+      run = { passes: new Map([...auditPasses(job), 'summary'].map(pass => [pass, { state: 'pending' as const }])), notes: []}
       if (job.compileError) run.notes.push(`\`${job.file}\` did not compile (${job.compileError}): source-level audit, no Slither.`)
       this.auditRuns.set(key, run)
     }
@@ -975,7 +983,8 @@ export class RemixAIPlugin extends Plugin {
     const lines = [...run.passes].map(([pass, { state, detail }]) =>
       `- ${icon[state]} ${name(pass)}${state === 'failed' && detail ? `: ${detail}` : state === 'running' ? ': running' : ''}`)
     const head = `**Auditing \`${job.contract}\`**: ${job.checklists.length} checklist${job.checklists.length === 1 ? '' : 's'} and an open-ended pass, into \`${runFolder(job)}/\``
-    const text = [head, '', ...lines, ...run.notes.map(note => `- ⚠️ ${note}`), ...(run.outcome ? ['', run.outcome] : [])].join('\n')
+    const stage = run.stage ? [`- ⏳ ${run.stage}: running`] : []
+    const text = [head, '', ...stage, ...lines, ...run.notes.map(note => `- ⚠️ ${note}`), ...(run.outcome ? ['', run.outcome] : [])].join('\n')
     const working = this.runningAudits.has(jobKey(job))
     void this.call('remixaiassistant' as any, 'handleExternalMessage', text, run.card, auditMessageId(job.contract, job.run), working).catch(() => { /* assistant panel unavailable */ })
   }
@@ -986,6 +995,8 @@ export class RemixAIPlugin extends Plugin {
   async checklistAuditAction(action: string, data?: Record<string, any>): Promise<void> {
     let parsed: { op?: string, key?: string, checklist?: string }
     try { parsed = JSON.parse(String(action).slice(HARNESS_ACTION_PREFIX.length)) } catch (e) { return }
+    // Opting out: the chat already closed the card when it was clicked; nothing else to do.
+    if (parsed?.op === 'dismiss' || (parsed?.op === 'audience' && data?.audience === 'none')) return
     // The job comes from its run folder, never from the button itself.
     const job = await loadChecklistAuditJob(parsed?.key, {
       readFile: path => this.call('fileManager', 'readFile', path),

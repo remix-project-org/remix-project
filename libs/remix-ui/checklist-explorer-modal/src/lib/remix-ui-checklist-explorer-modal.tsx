@@ -726,14 +726,22 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
   const startAudit = async (runId: string, verb = 'Auditing') => {
     onClose()
 
-    // The modal is already gone: the run's one chat message says what happens during a compile
-    // that can take seconds, then the harness takes that message over for the run's progress.
-    try {
-      await plugin?.call('remixaiassistant', 'handleExternalMessage', `${verb} \`${contractName}\`: compiling \`${matchTarget}\` so the audit tools have artifacts to analyse...`, undefined, auditMessageId(contractName, runId))
-    } catch (e) { /* assistant panel unavailable — the audit still runs */ }
+    // The modal is already gone: the run's one chat message shows the compile (which can take a
+    // minute when the compiler is first fetched) with working dots and the time so far, then the
+    // harness takes that message over for the run's progress.
+    const compileStart = Date.now()
+    const showCompiling = () => {
+      const seconds = Math.round((Date.now() - compileStart) / 1000)
+      plugin?.call('remixaiassistant', 'handleExternalMessage',
+        `${verb} \`${contractName}\`: compiling \`${matchTarget}\` so the audit tools have artifacts to analyse${seconds ? ` (${seconds}s)` : ''}...`,
+        undefined, auditMessageId(contractName, runId), true
+      ).catch(() => { /* assistant panel unavailable — the audit still runs */ })
+    }
+    showCompiling()
+    const compileTicker = setInterval(showCompiling, 5000)
     // A contract that does not compile is still worth a source-level review: the
     // run goes on and its progress message notes that Slither did not run.
-    const compiled = await compileForAudit(matchTarget)
+    const compiled = await compileForAudit(matchTarget).finally(() => clearInterval(compileTicker))
     // The reports name the model that wrote them, so a reader can tell runs apart.
     let model: string | undefined
     try { model = await plugin?.call('remixAI', 'getSelectedModel') || undefined } catch (e) { /* no selection to report */ }
