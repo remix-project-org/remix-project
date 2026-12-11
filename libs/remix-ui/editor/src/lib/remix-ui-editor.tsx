@@ -1727,6 +1727,12 @@ For Inline mode, preserve the existing /frontend overwrite confirmation flow.`
         await props.plugin.call('notification', 'toast', 'No file selected for security audit.')
         return
       }
+      // Subscribers get the full audit (AI match, then the harness), the same flow as every other audit button.
+      if (hasAuditorPermission) {
+        await (props.plugin as any).call('checklistexplorermodal', 'openAudit', currentFile)
+        trackMatomoEvent<AIEvent>({ category: 'ai', action: 'remixAI', name: 'security_audit', isClick: true })
+        return
+      }
 
       // Show right side panel if it's hidden
       const isPanelHidden = await props.plugin.call('rightSidePanel', 'isPanelHidden')

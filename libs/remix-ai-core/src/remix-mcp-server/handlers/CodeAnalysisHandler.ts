@@ -4,7 +4,6 @@
 
 import { endpointUrls } from "@remix-endpoints-helper"
 import { IMCPToolResult } from '../../types/mcp';
-import { getRemixAuthHeader } from '../../inferencers/auth';
 import { BaseToolHandler } from '../registry/RemixToolRegistry';
 import {
   ToolCategory,
@@ -12,10 +11,13 @@ import {
 } from '../types/mcpTools';
 import { Plugin } from '@remixproject/engine';
 import { CompilerAbstract } from "@remix-project/remix-solidity";
+import { newRunId } from '../../helpers/auditTaxonomy';
+import { slitherRequest, runSlitherService, slitherBrief } from '../../helpers/slither';
+import type { ChecklistAuditJob } from '../../helpers/checklistAudit';
 
 export class SlitherHandler extends BaseToolHandler {
   name = 'slither_scan';
-  description = 'Scan Solidity smart contracts for security vulnerabilities and code quality issues using Slither';
+  description = 'Scan a compiled Solidity file with Slither. Returns the in-scope findings, most severe first. Runs on the compiled sources with imports made relative; a repo slither.config.json, remappings and foundry.toml are not used.';
   inputSchema = {
     type: 'object',
     properties: {
@@ -48,55 +50,100 @@ export class SlitherHandler extends BaseToolHandler {
   }
 
   async execute(args: { filePath: string }, plugin: Plugin): Promise<IMCPToolResult> {
+    const scan = await runSlitherScan(plugin, args.filePath);
+    if (scan.ok === false) return this.createErrorResult(scan.error);
+    return this.createSuccessResult({ success: true, fileName: args.filePath, ...scan.brief });
+  }
+}
+
+/**
+ * Run Slither on a compiled file the way the pre-deploy checks do: every
+ * compiled source, imports made relative (the service builds under src/ with
+ * no remappings), and the answer parsed here into a short in-scope list. A
+ * build failure comes back as Slither's console log, which is turned into its
+ * first compiler error instead of a JSON parse error.
+ */
+export async function runSlitherScan(plugin: Plugin, filePath: string): Promise<{ ok: true, brief: ReturnType<typeof slitherBrief> } | { ok: false, error: string }> {
+  try {
+    if (!(await plugin.call('fileManager', 'exists', filePath))) return { ok: false, error: `File not found: ${filePath}` };
+    const compilation: CompilerAbstract = await plugin.call('compilerArtefacts' as any, 'getCompilerAbstract', filePath);
+    if (!compilation?.source?.sources) return { ok: false, error: 'No compilation result available for the specified file path. Please compile the contract first.' };
+    const { sources, version } = slitherRequest(compilation, (await plugin.call('solidity' as any, 'getCurrentCompilerConfig'))?.currentVersion);
+    const report = await runSlitherService(endpointUrls.mcpCorsProxy + '/slither/analyze', sources, version);
+    if (!report?.success) return { ok: false, error: report?.error || 'Slither did not complete' };
+    return { ok: true, brief: slitherBrief(report) };
+  } catch (error) {
+    return { ok: false, error: `Slither service unavailable: ${error.message}` };
+  }
+}
+
+/**
+ * Starts the harness-driven checklist audit, so an audit asked for in the chat
+ * runs the same verified one-pass-per-checklist flow as the checklist modal
+ * instead of one agent looping over every checklist.
+ */
+export class StartChecklistAuditHandler extends BaseToolHandler {
+  name = 'start_checklist_audit';
+  description = 'Start the audit of a contract against the checklists saved in audits/<contract>/: one verified pass per checklist plus an open-ended pass, then summary.md. Returns at once; progress, retry buttons and the result appear in the chat on their own.';
+  inputSchema = {
+    type: 'object',
+    properties: {
+      contract: { type: 'string', description: 'The contract folder name under audits/' },
+      filePath: { type: 'string', description: 'The .sol file to audit (relative to workspace root)' },
+      run: { type: 'string', description: 'An existing run folder (run-YYYY-MM-DD-HHMMSS) to resume; omit to start a new run' }
+    },
+    required: ['contract', 'filePath']
+  };
+
+  getPermissions(): string[] {
+    return ['analysis:scan', 'file:read', 'file:write'];
+  }
+
+  validate(args: { contract: string, filePath: string, run?: string }): boolean | string {
+    const required = this.validateRequired(args, ['contract', 'filePath']);
+    if (required !== true) return required;
+    if (!/^[A-Za-z0-9_-]+$/.test(args.contract)) return 'contract must be the folder name under audits/ (letters, digits, _ and -)';
+    if (!args.filePath.endsWith('.sol')) return 'File must be a Solidity file (.sol)';
+    if (args.run && !/^run-\d{4}-\d{2}-\d{2}-\d{6}$/.test(args.run)) return 'run must look like run-YYYY-MM-DD-HHMMSS';
+    return true;
+  }
+
+  async execute(args: { contract: string, filePath: string, run?: string }, plugin: Plugin): Promise<IMCPToolResult> {
+    // This tool is registered on the remixAI plugin, which owns the harness.
+    const remixAI = plugin as any;
+    if (typeof remixAI.run_checklist_audit !== 'function') return this.createErrorResult('The audit harness is not available here.');
     try {
-      // Check if file exists
-      const exists = await plugin.call('fileManager', 'exists', args.filePath);
-      if (!exists) {
-        return this.createErrorResult(`File not found: ${args.filePath}`);
+      const checklistDir = `audits/${args.contract}`;
+      const entries: Record<string, any> = await plugin.call('fileManager', 'readdir', checklistDir).catch(() => ({}));
+      const checklists = Object.keys(entries || {})
+        .filter(name => name.endsWith('.md') && !entries[name]?.isDirectory)
+        .map(name => name.split('/').pop().replace(/\.md$/, ''));
+      if (!checklists.length) {
+        return this.createErrorResult(`No checklists are saved in ${checklistDir}/. Ask the user to pick them in the audit checklist modal.`);
       }
-
-      const compilationResult: CompilerAbstract = await plugin.call('compilerArtefacts' as any, 'getCompilerAbstract', args.filePath)
-      if (!compilationResult || !compilationResult.source || !compilationResult.source.sources) {
-        return this.createErrorResult('No compilation result available for the specified file path. Please compile the contract first.');
-      }
-
-      const compilerConfig = await plugin.call('solidity' as any , 'getCurrentCompilerConfig');
-
-      const flattened = await plugin.call('contractflattener', 'flattenContract', compilationResult.source, args.filePath, compilationResult.data, compilationResult.input, false);
-
-      // Call external Slither endpoint. The MCP gateway only lets signed-in
-      // users run Slither, so the user's bearer token must go with it.
-      const response = await fetch(endpointUrls.mcpCorsProxy + '/slither/analyze', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getRemixAuthHeader()
-        },
-        body: JSON.stringify({
-          sources: { [args.filePath]: { content: flattened } },
-          version: compilerConfig?.currentVersion
-        })
-      });
-
-      if (response.status === 401) {
-        throw new Error('Sign in to Remix to run Slither.');
-      }
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const scanReport = await response.json();
-      const parsedScanReport = JSON.parse(scanReport.analysis);
-      const result = {
-        success: true,
-        fileName: args.filePath,
-        scanCompletedAt: new Date().toISOString(),
-        analysis_result: parsedScanReport
+      // Not compiled: still audited, from source, without Slither; the run's message and this result say so.
+      const compiled: CompilerAbstract = await plugin.call('compilerArtefacts' as any, 'getCompilerAbstract', args.filePath).catch(() => null);
+      const compileError = compiled?.source?.sources ? undefined : 'not compiled before the audit';
+      const job: ChecklistAuditJob = {
+        contract: args.contract,
+        file: args.filePath,
+        checklistDir,
+        checklists,
+        run: args.run || newRunId(),
+        model: remixAI.selectedModelId || undefined,
+        compileError
       };
-      return this.createSuccessResult(result);
-
+      // Not awaited: a run takes up to an hour and reports to the chat itself.
+      void remixAI.run_checklist_audit(job);
+      return this.createSuccessResult({
+        started: true,
+        runFolder: `audit_reports/${job.contract}/${job.run}`,
+        checklists,
+        note: 'The audit runs in the background. Progress, retry buttons and the final summary.md appear in the chat by themselves.' +
+          (compileError ? ` ${args.filePath} is not compiled, so this is a source-level audit without Slither; compile it and run the audit again to include Slither.` : '')
+      });
     } catch (error) {
-      return this.createErrorResult(`Scan failed: ${error.message}`);
+      return this.createErrorResult(`Could not start the audit: ${error.message}`);
     }
   }
 }
@@ -108,11 +155,19 @@ export function createCodeAnalysisTools(): RemixToolDefinition[] {
   return [
     {
       name: 'slither_scan',
-      description: `Scan Solidity smart contracts for security vulnerabilities and code quality issues using Slither.`,
+      description: new SlitherHandler().description,
       inputSchema: new SlitherHandler().inputSchema,
       category: ToolCategory.ANALYSIS,
       permissions: ['slither:scan', 'file:read'],
       handler: new SlitherHandler()
+    },
+    {
+      name: 'start_checklist_audit',
+      description: new StartChecklistAuditHandler().description,
+      inputSchema: new StartChecklistAuditHandler().inputSchema,
+      category: ToolCategory.ANALYSIS,
+      permissions: ['analysis:scan', 'file:read', 'file:write'],
+      handler: new StartChecklistAuditHandler()
     }
   ];
 }

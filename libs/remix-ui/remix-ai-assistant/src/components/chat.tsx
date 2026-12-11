@@ -7,7 +7,7 @@ import { DAppUpdateReviewCard } from './DAppUpdateReviewCard'
 import { GenerativeUIRenderer, describeUIAnswer } from './GenerativeUIRenderer'
 import type { ChatPromptMetadata } from '@remix-api'
 import { FileChangeGroup, splitAnswerAtChanges } from './fileChangeLines'
-import { AIFileChangeRecord } from '@remix/remix-ai-core'
+import { AIFileChangeRecord, HARNESS_ACTION_PREFIX, remixAILogger } from '@remix/remix-ai-core'
 import { AiMarkdown } from './aiMarkdown'
 
 /** Content with the streaming turn separators (`---`) and whitespace removed. */
@@ -61,6 +61,7 @@ export interface ChatHistoryComponentProps {
   allowedMcps: string[]
   /** Marks a rendered component as answered so it stops accepting clicks. */
   onUiComponentAnswered?: (msgId: string) => void
+  onHarnessAction?: (action: string, data: Record<string, any> | undefined, msgId: string) => void
   /** DApp update review handlers */
   onDappReviewAcceptAll?: (msgId: string) => void
   onDappReviewRevertAll?: (msgId: string) => void
@@ -133,23 +134,31 @@ const AssistantHead: React.FC<{ theme: string }> = ({ theme }) => (
   </div>
 )
 
+type ActivityLine = { label: string, state: 'done' | 'failed' | 'live' }
+
+const ACTIVITY_ICONS: Record<ActivityLine['state'], string> = {
+  live: 'fas fa-circle-notch fa-spin',
+  failed: 'fas fa-xmark',
+  done: 'fas fa-check'
+}
+
 /**
- * What the agent is doing. While the answer streams: one line per tool step,
- * plus the running task and subagent. Once done: a single "Used N tools" line
- * that opens the list.
+ * What the agent is doing, folded into one line that opens the full list of
+ * steps. While the answer streams the line shows the step in progress; once
+ * done it reads "Used N tools". The user's approval decisions stay visible.
  */
 const AgentActivity: React.FC<{ msg: ChatMessage, live: boolean }> = ({ msg, live }) => {
   const [open, setOpen] = useState(false)
   const allSteps = msg.toolSteps ?? []
+  const toLine = (step: { label: string, status: string }): ActivityLine =>
+    ({ label: step.label, state: step.status === 'running' ? 'live' : step.status as ActivityLine['state'] })
 
+  // While streaming every step is a line, decisions included; done, the decisions stand apart
+  const lines = (live ? allSteps : allSteps.filter(step => step.kind !== 'decision')).map(toLine)
+  const decisions = live ? [] : allSteps.filter(step => step.kind === 'decision')
   if (live) {
-    const steps = allSteps
-    const lines: { label: string, state: 'done' | 'failed' | 'live' }[] = steps.map(step => ({
-      label: step.label,
-      state: step.status === 'running' ? 'live' : step.status
-    }))
     // Tool signals that don't come with steps (e.g. the plain chat route)
-    if (msg.isExecutingTools && !steps.some(step => step.status === 'running')) {
+    if (msg.isExecutingTools && !allSteps.some(step => step.status === 'running')) {
       lines.push({ label: msg.executingToolUIString || msg.executingToolName || 'Executing tools...', state: 'live' })
     }
     if (msg.currentTask && msg.taskStatus === 'running') lines.push({ label: msg.currentTask, state: 'live' })
@@ -157,35 +166,28 @@ const AgentActivity: React.FC<{ msg: ChatMessage, live: boolean }> = ({ msg, liv
       const name = msg.streamingSubagentName || msg.activeSubagent || 'Subagent'
       lines.push({ label: msg.isSubagentStreaming ? `${name} is responding…` : name, state: 'live' })
     }
-    if (lines.length === 0) return null
-    return (
-      <div className="ai-activity" data-id="ai-activity">
-        {lines.map((line, i) => (
-          <div key={i} className={`ai-activity-line is-${line.state}`}>
-            <i className={line.state === 'live' ? 'fas fa-circle-notch fa-spin' : line.state === 'failed' ? 'fas fa-xmark' : 'fas fa-check'}></i>
-            <span>{line.label}</span>
-          </div>
-        ))}
-      </div>
-    )
   }
+  if (lines.length === 0 && decisions.length === 0) return null
 
-  // The user's decisions stay visible; the tools fold into one line
-  const steps = allSteps.filter(step => step.kind !== 'decision')
-  const decisions = allSteps.filter(step => step.kind === 'decision')
-  if (steps.length === 0 && decisions.length === 0) return null
+  const failed = lines.filter(line => line.state === 'failed').length
+  const current = [...lines].reverse().find(line => line.state === 'live') ?? lines[lines.length - 1]
+  const head: ActivityLine | null = lines.length === 0 ? null : live
+    ? { label: lines.length > 1 ? `${current.label} · step ${lines.length}` : current.label, state: current.state }
+    : { label: `Used ${lines.length} ${lines.length === 1 ? 'tool' : 'tools'}${failed ? `, ${failed} failed` : ''}`, state: failed === lines.length ? 'failed' : 'done' }
+
   return (
     <div className="ai-activity" data-id="ai-activity">
-      {steps.length > 0 && (
-        <button type="button" className="ai-activity-line ai-activity-toggle" aria-expanded={open} onClick={() => setOpen(!open)} data-id="ai-activity-toggle">
-          <i className="fas fa-check"></i>
-          <span>Used {steps.length} {steps.length === 1 ? 'tool' : 'tools'}</span>
+      {head && (
+        <button type="button" className={`ai-activity-line ai-activity-toggle is-${head.state}`} aria-expanded={open} onClick={() => setOpen(!open)} data-id="ai-activity-toggle" title={open ? 'Hide the steps' : 'Show every step'}>
+          <i className={ACTIVITY_ICONS[head.state]}></i>
+          <span>{head.label}</span>
           <i className={`fas fa-chevron-${open ? 'down' : 'right'} ai-activity-chevron`}></i>
         </button>
       )}
-      {open && steps.map((step, i) => (
-        <div key={i} className="ai-activity-line ai-activity-sub">
-          <span>{step.label}</span>
+      {open && lines.map((line, i) => (
+        <div key={i} className={`ai-activity-line ai-activity-sub is-${line.state}`} data-id="ai-activity-step">
+          <i className={ACTIVITY_ICONS[line.state]}></i>
+          <span>{line.label}</span>
         </div>
       ))}
       {decisions.map((step, i) => (
@@ -241,6 +243,7 @@ export const ChatHistoryComponent: React.FC<ChatHistoryComponentProps> = ({
   fileChangesByMessage,
   onOpenFileChange,
   onUiComponentAnswered,
+  onHarnessAction,
   handleLoadSkills,
   showThinking = false,
   pendingApprovalCount = 0
@@ -253,6 +256,11 @@ export const ChatHistoryComponent: React.FC<ChatHistoryComponentProps> = ({
       next.has(messageId) ? next.delete(messageId) : next.add(messageId)
       return next
     })
+  }
+
+  // File links in answers (e.g. an audit's written reports) open in the editor.
+  const openWorkspaceFile = (path: string) => {
+    plugin?.call('fileManager', 'open', path).catch((e: any) => remixAILogger.warn('[chat] could not open', path, e))
   }
 
   // The thinking dots sit at the end of the streaming answer. Before that
@@ -291,6 +299,7 @@ export const ChatHistoryComponent: React.FC<ChatHistoryComponentProps> = ({
             (msg.todos && msg.todos.length > 0) ||
             msg.dappUpdateReview?.status === 'pending' ||
             msg.uiComponent ||
+            msg.working ||
             msg.error ||
             msg.stopped ||
             msg.toolSteps?.some(step => step.kind === 'decision')
@@ -352,7 +361,7 @@ export const ChatHistoryComponent: React.FC<ChatHistoryComponentProps> = ({
           }
 
           return (
-            <div key={msg.id} className="ai-turn-ai" data-id="ai-response-chat-bubble-section">
+            <div key={msg.id} className={`ai-turn-ai${msg.working ? ' is-working' : ''}`} data-id="ai-response-chat-bubble-section">
               {msg.role === 'assistant' && <AssistantHead theme={theme} />}
               <div className="ai-turn-body">
                 {/* Finished: "Used N tools" above the answer. Live: under it, next to the dots. */}
@@ -373,10 +382,10 @@ export const ChatHistoryComponent: React.FC<ChatHistoryComponentProps> = ({
                     {fileChanges?.length
                       // The answer with lines where the agent changed files
                       ? splitAnswerAtChanges(displayContent, fileChanges).map((segment, i) => segment.kind === 'text'
-                        ? <AiMarkdown key={i} content={normalizeTurnSeparators(segment.text)} />
+                        ? <AiMarkdown key={i} content={normalizeTurnSeparators(segment.text)} onOpenFile={openWorkspaceFile} />
                         : <FileChangeGroup key={i} changes={segment.changes} onOpen={(change) => onOpenFileChange?.(change)} />
                       )
-                      : <AiMarkdown content={normalizeTurnSeparators(displayContent)} />}
+                      : <AiMarkdown content={normalizeTurnSeparators(displayContent)} onOpenFile={openWorkspaceFile} />}
                   </div>
                 )}
 
@@ -407,6 +416,11 @@ export const ChatHistoryComponent: React.FC<ChatHistoryComponentProps> = ({
                       payload={msg.uiComponent}
                       onAction={(action, data) => {
                         if (msg.uiComponentStale) return
+                        if (action.startsWith(HARNESS_ACTION_PREFIX)) {
+                          onUiComponentAnswered?.(msg.id)
+                          onHarnessAction?.(action, data, msg.id)
+                          return
+                        }
                         const text = data && Object.keys(data).length > 0
                           ? `[ui:${action}]\n${JSON.stringify(data, null, 2)}`
                           : `[ui:${action}]`
@@ -435,6 +449,8 @@ export const ChatHistoryComponent: React.FC<ChatHistoryComponentProps> = ({
                 {msg.role === 'assistant' && isLive && <AgentActivity msg={msg} live />}
 
                 {isLast && (isLive || showThinking) && (pendingApprovalCount > 0 ? <WaitingForApproval count={pendingApprovalCount} /> : <ThinkingDots />)}
+                {/* A harness still working on this message (an audit run): its own dots, wherever the message sits */}
+                {msg.working && !(isLast && (isLive || showThinking)) && <ThinkingDots />}
 
                 {msg.role === 'assistant' && hasContent && !isLive && (
                   <div className="ai-answer-actions">

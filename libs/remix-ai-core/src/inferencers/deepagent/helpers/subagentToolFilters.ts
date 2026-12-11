@@ -11,7 +11,8 @@ export function getBasicFileToolsForGasOptimizer(tools: DynamicStructuredTool[])
 
 export function getSecurityToolsForSecurityAuditor(tools: DynamicStructuredTool[]): DynamicStructuredTool[] {
   const coordinationToolNames: string[] = [
-    'slither_scan'
+    'slither_scan',
+    'start_checklist_audit'
   ]
 
   const coordinationTools = tools.filter(tool =>

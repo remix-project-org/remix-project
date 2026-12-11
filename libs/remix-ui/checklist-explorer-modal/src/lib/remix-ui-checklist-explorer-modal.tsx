@@ -8,10 +8,11 @@ import {
   computeLoadedCategories,
   latestRunFolder,
   unfinishedRunProgress,
+  newRunId,
+  auditMessageId,
   AuditMatch,
   AuditMatchResult
 } from '@remix/remix-ai-core/audit-taxonomy'
-import { frontierAlternativesFor, frontierFamilyOf } from '@remix/remix-ai-core/model-tiers'
 import {
   ChecklistItem,
   ChecklistCategory,
@@ -75,26 +76,15 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
   const [selectedCategories, setSelectedCategories] = useState<Set<string>>(new Set())
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set())
   const [loadedCategories, setLoadedCategories] = useState<Set<string>>(new Set())
-  const [wizardStep, setWizardStep] = useState<'browse' | 'model' | 'confirm' | 'saving'>('browse')
-  /**
-   * Frontier models offered before an audit starts, and which launch path is
-   * waiting on that choice.
-   *
-   * On Auto the router often lands on a small route that skims an audit, and
-   * the user only finds out from a thin report. Asking here is the one moment
-   * a switch is safe: once the run is going, changing model rebuilds the
-   * DeepAgent and orphans it. A tag rather than a stashed callback, so the pick
-   * dispatches into the current closure.
-   */
-  const [modelChoices, setModelChoices] = useState<any[]>([])
-  const [pendingAudit, setPendingAudit] = useState<'new' | 'existing' | 'resume' | null>(null)
+  /** Reset asks once before it deletes the contract's saved checklists. */
+  const [confirmReset, setConfirmReset] = useState<boolean>(false)
+  const [wizardStep, setWizardStep] = useState<'browse' | 'confirm' | 'saving'>('browse')
   /**
    * The contract's latest audit run, when it stopped before writing summary.md.
    * Offered as "Resume" so a restart continues where it stopped instead of
    * redoing (and re-paying for) every checklist already reported.
    */
   const [unfinishedRun, setUnfinishedRun] = useState<{ run: string; reportsDone: number } | null>(null)
-  const [switchingModel, setSwitchingModel] = useState<boolean>(false)
   const [saving, setSaving] = useState<boolean>(false)
   // AI match. `aiMatchedPaths` is a provenance overlay on selectedCategories,
   // which stays the single source of truth so the whole save path is untouched.
@@ -167,11 +157,17 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
       if (typeof file === 'string' && file.endsWith('.sol') && !ordered.includes(file)) ordered.push(file)
     }
 
-    // The file in focus, when it is a Solidity file, becomes the default target.
+    // The file the audit was asked for (a light check, the paste guard) wins;
+    // otherwise the file in focus, when it is a Solidity file, is the default target.
     let currentFile = ''
+    const requested = (plugin as any).auditTarget
+    if (typeof requested === 'string' && requested.endsWith('.sol')) {
+      currentFile = requested
+      push(requested)
+    }
     try {
       const focused = await plugin.call('fileManager', 'getCurrentFile')
-      if (typeof focused === 'string' && focused.endsWith('.sol')) currentFile = focused
+      if (!currentFile && typeof focused === 'string' && focused.endsWith('.sol')) currentFile = focused
       push(focused)
     } catch (e) { /* nothing in focus */ }
     try { Object.keys(await plugin.call('fileManager', 'getOpenedFiles') || {}).forEach(push) } catch (e) { /* none open */ }
@@ -544,72 +540,23 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
   }
 
   /**
-   * Frontier models worth offering, or [] when there is nothing to ask about.
-   *
-   * Only speaks up on Auto: a user who already picked a concrete model has made
-   * the choice. Fails open — a catalogue hiccup must never block an audit.
+   * Wipe the contract's saved checklists (its folder under audits/) so the
+   * selection starts over. Reports under audit_reports/ are not touched.
    */
-  const loadAuditModelChoices = async (): Promise<any[]> => {
-    if (!plugin) return []
+  const resetChecklists = async () => {
+    if (!plugin || !contractDir) return
+    setConfirmReset(false)
     try {
-      const currentId = await plugin.call('remixAI', 'getSelectedModel')
-      const models = await plugin.call('assistantState', 'getAvailableModels')
-      return frontierAlternativesFor(currentId, models)
+      await plugin.call('fileManager', 'remove', contractDir)
+      setLoadedCategories(new Set())
+      trackMatomoEvent(plugin, { category: 'ai', action: 'remixAI', name: 'audit_checklists_reset', value: `${loadedCategories.size}`, isClick: true })
     } catch (e) {
-      return []
+      setError(`Could not delete ${contractDir}/: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
 
-  /** Both audit launch paths funnel through here so neither can skip the prompt. */
-  const gateAudit = async (which: 'new' | 'existing' | 'resume', launch: () => void | Promise<void>) => {
-    const choices = await loadAuditModelChoices()
-    if (!choices.length) {
-      await launch()
-      return
-    }
-    setModelChoices(choices)
-    setPendingAudit(which)
-    setWizardStep('model')
-  }
-
-  /**
-   * Apply the pick (or keep Auto) and resume the audit that was waiting.
-   *
-   * `setModel` is awaited before launching: it rebuilds the DeepAgent, and
-   * firing chatPipe in parallel would race that teardown and drop the audit.
-   */
-  const handleAuditModelPick = async (model: any | null) => {
-    if (switchingModel) return
-    setSwitchingModel(true)
-    setError(null)
-    if (model) {
-      try {
-        await plugin.call('remixAI', 'setModel', model.id, model.provider)
-        trackMatomoEvent(plugin, {
-          category: 'ai', action: 'remixAI', name: 'audit_model_switch',
-          value: `${model.provider}::${model.id}`, isClick: true
-        })
-      } catch (e) {
-        trackMatomoEvent(plugin, {
-          category: 'ai', action: 'remixAI', name: 'audit_model_switch_failed',
-          value: `${model.provider}::${model.id}`, isClick: false
-        })
-        setError(`Could not switch to ${model.displayName || model.id}: ${e instanceof Error ? e.message : 'unknown error'}. The audit was not started — pick a model again.`)
-        setSwitchingModel(false)
-        return
-      }
-    } else {
-      trackMatomoEvent(plugin, {
-        category: 'ai', action: 'remixAI', name: 'audit_model_keep_auto', value: 'auto', isClick: true
-      })
-    }
-    const which = pendingAudit
-    setPendingAudit(null)
-    setSwitchingModel(false)
-    if (which === 'new') await handleConfirmChecklist()
-    else if (which === 'existing') await runAuditExisting()
-    else if (which === 'resume') await runAuditResume()
-  }
+  // A pending confirmation belongs to the contract it was asked for.
+  useEffect(() => { setConfirmReset(false) }, [contractDir])
 
   const handleLoadSelected = () => {
     if (selectedCategories.size === 0) return
@@ -622,25 +569,11 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
     // Audit mode has no confirm screen: the button already says what it will do
     // and names the contract, so a second screen restating it just adds a click.
     if (isAuditMode) {
-      void gateAudit('new', handleConfirmChecklist)
+      void handleConfirmChecklist()
       return
     }
     setWizardStep('confirm')
   }
-
-  const newRunId = (): string => {
-    const now = new Date()
-    const pad = (n: number) => String(n).padStart(2, '0')
-    return `run-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
-  }
-
-  const auditInstruction = (checklistLabels: string, runId: string, resume = false): string =>
-    `Use the Comprehensive_Auditor subagent to ${resume ? 'continue the interrupted audit of' : 'audit'} this contract, passing it these values verbatim:\n`
-    + `\nCONTRACT: ${contractName}\n`
-    + `\nFILE: ${matchTarget}\n`
-    + `\nCHECKLISTS: ${contractDir}/ (${checklistLabels})\n`
-    + `\nRUN: ${runId}`
-    + (resume ? `\n\nRESUME: yes` : '')
 
   const handleConfirmChecklist = async () => {
     if (!plugin) {
@@ -682,11 +615,10 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
 
       if (!written.length) throw new Error('No checklist could be generated for the selection')
 
-      // Say what landed on disk — a UI-only bubble, so the audit instruction
-      // below has to repeat the contract rather than rely on it.
+      // Checklist mode: say what landed on disk. Audit mode: the run's progress message lists the checklists.
       const itemCount = written.reduce((total, entry) => total + entry.items, 0)
       const labelText = written.map(entry => entry.label).join(', ')
-      try {
+      if (!isAuditMode) try {
         const summary = `Saved ${written.length} checklist${written.length === 1 ? '' : 's'} for \`${contractName}\` (${matchTarget}) in \`${contractDir}/\` — ${labelText} (${itemCount} item${itemCount === 1 ? '' : 's'} total).`
         await plugin.call('remixaiassistant', 'handleExternalMessage', summary)
       } catch (e) {
@@ -698,7 +630,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
       // Checklist mode stops here: the files are the deliverable.
       // The audit covers the whole folder, so it is named with the full scope —
       // the checklists just written plus any that were already saved.
-      if (isAuditMode) await startAudit(auditInstruction(auditScopeLabels.join(', '), newRunId()))
+      if (isAuditMode) await startAudit(newRunId())
       else onClose()
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to save checklist'
@@ -805,56 +737,46 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
   }
 
   /**
-   * Close the modal and hand the audit off to the assistant.
-   *
-   * The instruction has to name the contract itself. This dropdown is the only
-   * place that choice is made, and the summary posted next to it is a UI-only
-   * assistant bubble (`addAssistantMessage` just calls `setMessages`) that the
-   * model never sees — so anything not in this string is invisible to the run.
-   * That is why it goes through `chatPipe` (which reaches `sendChat`) rather
-   * than `submitChatInput`, which would send whatever generic text the slash
-   * command happened to leave in the composer.
+   * Close the modal and hand the audit off to the remixAI harness, which runs
+   * one pass per checklist and skips any already reported in `runId` — so the
+   * same call starts a new run or resumes an interrupted one.
    *
    * The compile runs here rather than in either caller so neither audit path
    * can start without it.
    */
-  const startAudit = async (instruction: string, verb = 'Auditing') => {
+  const startAudit = async (runId: string, verb = 'Auditing') => {
     onClose()
 
-    // The modal is already gone, so the chat is the only place left to say
-    // what is happening during a compile that can take several seconds.
-    const say = async (message: string) => {
-      try {
-        await plugin?.call('remixaiassistant', 'handleExternalMessage', message)
-      } catch (e) { /* assistant panel unavailable — the audit still runs */ }
+    // The modal is already gone: the run's one chat message shows the compile (which can take a
+    // minute when the compiler is first fetched) with working dots and the time so far, then the
+    // harness takes that message over for the run's progress.
+    const compileStart = Date.now()
+    const showCompiling = () => {
+      const seconds = Math.round((Date.now() - compileStart) / 1000)
+      plugin?.call('remixaiassistant', 'handleExternalMessage',
+        `${verb} \`${contractName}\`: compiling \`${matchTarget}\` so the audit tools have artifacts to analyse${seconds ? ` (${seconds}s)` : ''}...`,
+        undefined, auditMessageId(contractName, runId), true
+      ).catch(() => { /* assistant panel unavailable — the audit still runs */ })
     }
-
-    await say(`Compiling \`${matchTarget}\` so the audit tools have artifacts to analyse...`)
-    const compiled = await compileForAudit(matchTarget)
-
-    let finalInstruction = instruction
-    if (!compiled.ok) {
-      // A contract that does not compile is still worth a source-level review,
-      // so this reports rather than blocks. The model is told explicitly,
-      // because otherwise it would read an empty Slither result as "no issues".
-      await say(`\`${matchTarget}\` did not compile — ${compiled.reason}. Continuing with a source-level audit; Slither and anything else needing artifacts will not be available.`)
-      finalInstruction = `${instruction}\n\nNote: this contract failed to compile (${compiled.reason}). Slither and any other artifact-based tooling will return nothing — do NOT read an empty result as "no issues found". Review the source directly and say plainly in your report which checks could not be run.`
-    }
+    showCompiling()
+    const compileTicker = setInterval(showCompiling, 5000)
+    // A contract that does not compile is still worth a source-level review: the
+    // run goes on and its progress message notes that Slither did not run.
+    const compiled = await compileForAudit(matchTarget).finally(() => clearInterval(compileTicker))
     // The reports name the model that wrote them, so a reader can tell runs apart.
-    try {
-      const modelId = await plugin?.call('remixAI', 'getSelectedModel')
-      if (modelId) finalInstruction = `${finalInstruction}\n\nMODEL: ${modelId}`
-    } catch (e) { /* no selection to report */ }
+    let model: string | undefined
+    try { model = await plugin?.call('remixAI', 'getSelectedModel') || undefined } catch (e) { /* no selection to report */ }
 
-    try {
-      await plugin?.call('remixaiassistant', 'chatPipe', finalInstruction, false, {
-        source: 'checklist-explorer',
-        presetId: 'audit-contract',
-        displayText: `${verb} \`${contractName}\` (${matchTarget}) with ${auditScopeLabels.length} checklist${auditScopeLabels.length === 1 ? '' : 's'} (${auditScopeLabels.join(', ')})...`
-      })
-    } catch (e) {
-      // assistant plugin unavailable — modal is already closed
-    }
+    // Not awaited: a run can take most of an hour and reports its own outcome in the chat.
+    Promise.resolve(plugin?.call('remixAI', 'start_checklist_audit', {
+      contract: contractName,
+      file: matchTarget,
+      checklistDir: contractDir,
+      checklists: auditScopePaths.map(categoryFileToken),
+      run: runId,
+      model,
+      compileError: compiled.ok ? undefined : compiled.reason || 'unknown error'
+    })).catch(e => plugin?.call('remixaiassistant', 'handleExternalMessage', `The audit could not start: ${e instanceof Error ? e.message : String(e)}`, undefined, auditMessageId(contractName, runId)).catch(() => { /* panel unavailable */ }))
   }
 
   /**
@@ -879,15 +801,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
     // Only reachable with nothing newly ticked — the button hides as soon as the
     // user picks a category, because from then on the footer's audit button
     // carries the whole scope (and writes the new picks before auditing).
-    try {
-      const itemCount = auditScopePaths.reduce((total, path) => total + countItemsForCategory(path), 0)
-      const summary = `Reusing ${auditScopeLabels.length} checklist${auditScopeLabels.length === 1 ? '' : 's'} already saved for \`${contractName}\` (${matchTarget}) in \`${contractDir}/\` — ${auditScopeLabels.join(', ')} (${itemCount} item${itemCount === 1 ? '' : 's'} total).`
-      await plugin.call('remixaiassistant', 'handleExternalMessage', summary)
-    } catch (e) {
-      // assistant panel unavailable — still hand off below
-    }
-
-    await startAudit(auditInstruction(auditScopeLabels.join(', '), newRunId()))
+    await startAudit(newRunId())
   }
 
   /**
@@ -903,17 +817,11 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
       value: `${unfinishedRun.reportsDone}/${auditScopePaths.length}`,
       isClick: true
     })
-    try {
-      await plugin.call('remixaiassistant', 'handleExternalMessage', `Resuming \`${unfinishedRun.run}\` for \`${contractName}\` — ${unfinishedRun.reportsDone} of ${auditScopePaths.length} checklist report${auditScopePaths.length === 1 ? '' : 's'} already written; only the rest will be audited.`)
-    } catch (e) {
-      // assistant panel unavailable — still hand off below
-    }
-    await startAudit(auditInstruction(auditScopeLabels.join(', '), unfinishedRun.run, true), 'Resuming the audit of')
+    // The run's progress message shows the reports already written as done.
+    await startAudit(unfinishedRun.run, 'Resuming the audit of')
   }
 
   const handleBack = () => {
-    setPendingAudit(null)
-    setModelChoices([])
     setWizardStep('browse')
     setError(null)
   }
@@ -965,7 +873,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
   if (!isOpen) return null
 
   const showBackButton = wizardStep !== 'browse'
-  const isProcessing = saving || switchingModel
+  const isProcessing = saving
 
   return (
     <section data-id="checklist-explorer-modal-react" className="checklist-explorer-modal-background" style={{ zIndex: 8888 }}>
@@ -978,9 +886,6 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
               <button className="btn" onClick={handleBack} disabled={isProcessing}>
                 <i className="fa-solid fa-arrow-left"></i>
               </button>
-              {wizardStep === 'model' && (
-                <span className="text-body align-self-center">Choose the audit model</span>
-              )}
               {wizardStep === 'confirm' && (
                 <span className="text-body align-self-center">
                   Generate Audit Checklist
@@ -1172,6 +1077,23 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
                         {loadedCategories.size} already in workspace
                       </span>
                     )}
+                    {loadedCategories.size > 0 && isAuditMode && (confirmReset ? (
+                      <span className="d-flex align-items-center gap-2" data-id="checklist-explorer-reset-confirm">
+                        <span className="small">Delete the {loadedCategories.size} saved checklist{loadedCategories.size === 1 ? '' : 's'} in {contractDir}/?</span>
+                        <button data-id="checklist-explorer-reset-yes" className="btn btn-sm btn-danger text-nowrap" onClick={() => void resetChecklists()}>Delete</button>
+                        <button data-id="checklist-explorer-reset-no" className="btn btn-sm btn-secondary text-nowrap" onClick={() => setConfirmReset(false)}>Cancel</button>
+                      </span>
+                    ) : (
+                      <button
+                        data-id="checklist-explorer-reset"
+                        className="btn btn-sm btn-outline-danger text-nowrap"
+                        onClick={() => setConfirmReset(true)}
+                        title={`Delete the checklists saved in ${contractDir}/ and pick again. Audit reports are kept.`}
+                      >
+                        <i className="fa-solid fa-rotate-left me-1"></i>
+                        Reset
+                      </button>
+                    ))}
                     {/* Only while nothing new is ticked: once it is, the footer
                         button carries the whole scope and two buttons offering
                         the same run would just be noise. */}
@@ -1182,7 +1104,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
                         <button
                           data-id="checklist-explorer-audit-existing"
                           className="btn btn-sm btn-primary text-nowrap"
-                          onClick={() => void gateAudit('existing', runAuditExisting)}
+                          onClick={() => void runAuditExisting()}
                           title={`Audit ${contractName} against the ${auditScopePaths.length} checklist${auditScopePaths.length === 1 ? '' : 's'} already saved in ${contractDir}/`}
                         >
                           <i className="fa-solid fa-shield-halved me-1"></i>
@@ -1192,7 +1114,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
                           <button
                             data-id="checklist-explorer-audit-resume"
                             className="btn btn-sm btn-outline-primary text-nowrap"
-                            onClick={() => void gateAudit('resume', runAuditResume)}
+                            onClick={() => void runAuditResume()}
                             title={`Continue audit_reports/${contractName}/${unfinishedRun.run}/ — the checklists already reported there are skipped`}
                           >
                             <i className="fa-solid fa-rotate-right me-1"></i>
@@ -1367,58 +1289,6 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
                 </>
               )}
             </>
-          )}
-
-          {/* Step 1b: pick a model (Auto only) */}
-          {wizardStep === 'model' && (
-            <div className="confirm-checklist-step">
-              <div className="d-flex flex-column align-items-center py-5">
-                <i className="fa-solid fa-microchip fa-3x mb-4 text-primary"></i>
-                <h3 className="mb-3">Choose the audit model</h3>
-                <div className="checklist-details mb-4 text-center">
-                  <p className="text-muted mb-4">
-                    You are on <strong>Auto</strong>, which often routes to a small model.
-                    An audit reasons over {selectedFileName || 'the contract'} against every
-                    checklist item at once — a frontier model catches noticeably more.
-                    Your pick becomes your model selection everywhere.
-                  </p>
-                  <div className="d-flex flex-column gap-2 align-items-stretch">
-                    {modelChoices.map(model => (
-                      <button
-                        key={`${model.provider}::${model.id}`}
-                        data-id={`audit-model-choice-${model.id}`}
-                        className="btn btn-primary d-flex justify-content-between align-items-center"
-                        onClick={() => handleAuditModelPick(model)}
-                        disabled={switchingModel}
-                      >
-                        <span>{model.displayName || model.id}</span>
-                        <span className="badge bg-light text-dark small ms-2">{frontierFamilyOf(model.id) || model.provider}</span>
-                      </button>
-                    ))}
-                    <button
-                      data-id="audit-model-keep-auto"
-                      className="btn btn-secondary"
-                      onClick={() => handleAuditModelPick(null)}
-                      disabled={switchingModel}
-                    >
-                      Keep Auto
-                    </button>
-                  </div>
-                  {error && (
-                    <div className="alert alert-danger small mt-3 mb-0" role="alert" data-id="audit-model-switch-error">
-                      <i className="fa-solid fa-exclamation-triangle me-2"></i>
-                      {error}
-                    </div>
-                  )}
-                  {switchingModel && (
-                    <div className="text-muted small mt-3">
-                      <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
-                      Switching model and starting the audit...
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
           )}
 
           {/* Step 2: Confirm */}

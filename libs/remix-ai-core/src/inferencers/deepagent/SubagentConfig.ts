@@ -178,7 +178,7 @@ export async function buildSubagentConfigs(
         model,
         tools: securityTools,
         name: 'Comprehensive_Auditor',
-        description: 'Used for ALL security audit and contract review requests — any ask to audit a contract, review it against checklists, or produce an audit report MUST be delegated here, never done directly. It is the only agent with slither_scan, so an audit run without it silently skips static analysis. STATELESS: it has no memory of earlier calls, so your description must carry CONTRACT, FILE, CHECKLISTS (the audits/<Contract>/ folder), RUN and RESUME (when given) verbatim, plus the audience name when the user asks for a rewrite. An audience rewrite is also its job — never produce or decline that file yourself, and never report on it from a directory listing: delegate and let it write summary_<slug>.md.',
+        description: 'Used for ALL security audit and contract review requests — any ask to audit a contract, review it against checklists, or produce an audit report MUST be delegated here, never done directly. It is the only agent that can start the audit harness (start_checklist_audit), which runs every checklist pass and writes the reports; an audit done without it is not verified. If the contract is not compiled, have it compiled first, then delegate again. STATELESS: it has no memory of earlier calls, so your description must carry CONTRACT, FILE and RUN (when continuing a run) verbatim, plus the audience name when the user asks for a rewrite. An audience rewrite is also its job — never produce or decline that file yourself, and never report on it from a directory listing: delegate and let it write summary_<slug>.md.',
       }
     )
   }

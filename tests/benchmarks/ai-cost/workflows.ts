@@ -77,32 +77,30 @@ export const WORKFLOWS: Workflow[] = [
     }
   },
   {
-    id: 'security-audit-complex',
-    title: 'security audit (complex contract)',
+    id: 'full-security-audit',
+    title: 'full security audit (2 checklists)',
     fixtures: COMPLEX,
     timeoutMs: 30 * 60_000,
     async run(page, fixture) {
       const file = await place(page, fixture)
-      // Same files and instruction the checklist modal produces for two
-      // checklists; writing them is not an AI step.
+      // The checklist files the audit window writes; writing them is not an AI step.
       const dir = `audits/${fixture.name}`
-      for (const checklist of ['access-control', 'reentrancy']) {
+      const checklists = ['access-control', 'reentrancy']
+      for (const checklist of checklists) {
         await writeFile(page, `${dir}/${checklist}.md`, read(path.join(FIXTURES, 'checklists', `${checklist}.md`)))
       }
       await compile(page, file)
-      const instruction =
-        'Use the Comprehensive_Auditor subagent to audit this contract, passing it these values verbatim:\n'
-        + `\nCONTRACT: ${fixture.name}\n`
-        + `\nFILE: ${file}\n`
-        + `\nCHECKLISTS: ${dir}/ (Access Control, Reentrancy)\n`
-        + `\nRUN: ${runId()}`
-      await ideCall(page, 'remixaiassistant', 'chatPipe', instruction, false, {
-        source: 'checklist-explorer',
-        presetId: 'audit-contract',
-        displayText: `Auditing \`${fixture.name}\` (${file}) with 2 checklists`
+      // The harness the audit window starts: one pass per checklist plus the
+      // open-ended pass, then summary.md. It resolves when the run ends.
+      const result = await ideCall(page, 'remixAI', 'run_checklist_audit', {
+        contract: fixture.name,
+        file,
+        checklistDir: dir,
+        checklists,
+        run: runId(),
+        model: await ideCall(page, 'remixAI', 'getSelectedModel')
       })
-      await waitForIdle(page, { timeoutMs: 28 * 60_000 })
-      return (await findFiles(page, `audit_reports/${fixture.name}`, /summary\.md$/)).length > 0
+      return !!result?.summaryPath
     }
   },
   {

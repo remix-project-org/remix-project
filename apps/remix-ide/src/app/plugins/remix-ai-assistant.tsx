@@ -20,7 +20,7 @@ const profile = {
   version: packageJson.version,
   maintainedBy: 'Remix',
   permission: true,
-  events: ['toolApprovalResponse', 'stopRequested', 'aiModeChanged', 'chatEngaged'],
+  events: ['toolApprovalResponse', 'stopRequested', 'harnessStopRequested', 'aiModeChanged', 'chatEngaged'],
   methods: ['chatPipe', 'handleExternalMessage', 'getProfile', 'deleteConversation','loadConversations', 'newConversation', 'archiveConversation', 'respondToToolApproval', 'stopRequest', 'submitChatInput', 'refineQueuedConversationTitle', 'maximizePanel', 'restorePanel', 'isAIModeActive', 'focusChatInput']
 }
 
@@ -47,7 +47,7 @@ export class RemixAIAssistant extends ViewPlugin {
   event: any
   chatRef: React.RefObject<RemixUiRemixAiAssistantHandle>
   history: ChatMessage[] = []
-  externalMessage: { text: string, timestamp: number } | null = null
+  externalMessage: { text: string, timestamp: number, uiComponent?: any, id?: string, working?: boolean } | null = null
   storageManager: ChatHistoryStorageManager | null = null
   /** Title refinement deferred until the user's own turn has finished. */
   private pendingTitleRefinement: { conversationId: string; prompt: string } | null = null
@@ -517,6 +517,11 @@ export class RemixAIAssistant extends ViewPlugin {
     this.emit('stopRequested', historyMessages)
   }
 
+  /** Stop a running harness (an audit run). An event, like stopRequest, so it never waits behind remixAI's request queue. */
+  stopHarness(): void {
+    this.emit('harnessStopRequested')
+  }
+
   async autoArchiveCheck() {
     if (!this.storageManager) return
 
@@ -633,14 +638,18 @@ export class RemixAIAssistant extends ViewPlugin {
     this.renderComponent()
   }
 
-  handleExternalMessage = (message: string) => {
+  /**
+   * `id`: update the message with that id in place (e.g. an audit's progress) instead of adding one.
+   * `working`: the sender is still busy on it, so the chat shows its working dots under it.
+   */
+  handleExternalMessage = (message: string, uiComponent?: any, id?: string, working?: boolean) => {
     if (!message) return
     if (this.chatRef?.current) {
-      this.chatRef.current.addAssistantMessage(message)
+      this.chatRef.current.addAssistantMessage(message, uiComponent, id, working)
       return
     }
     // Not mounted yet — queue it; the component drains this on mount.
-    this.externalMessage = { text: message, timestamp: Date.now() }
+    this.externalMessage = { text: message, timestamp: Date.now(), uiComponent, id, working }
     this.renderComponent()
   }
 

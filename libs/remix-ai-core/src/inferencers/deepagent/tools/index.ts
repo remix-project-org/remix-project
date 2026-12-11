@@ -13,8 +13,7 @@ export {
 
 export {
   resolveToolUIString,
-  getFileName,
-  truncateAddress,
   formatToolName,
+  truncateAddress,
   type ToolUIStringRegistry
 } from './toolUIStrings'

@@ -1,4 +1,4 @@
-export { REMIX_DEEPAGENT_SYSTEM_PROMPT } from './lightPrompts'
+export { REMIX_DEEPAGENT_SYSTEM_PROMPT, AUDIT_PASS_PROMPT, AUDIT_SUMMARY_PROMPT, AUDIT_AUDIENCE_PROMPT, AUDIT_SEVERITY_SCALE } from './lightPrompts'
 export { SOLIDITY_CODE_GENERATION_PROMPT } from './solidityCodeGenPrompt'
 export { SECURITY_ANALYSIS_PROMPT } from './securityAnalysisPrompt'
 export { CODE_EXPLANATION_PROMPT } from './codeExplanationPrompt'

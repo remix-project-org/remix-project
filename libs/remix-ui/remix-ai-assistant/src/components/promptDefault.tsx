@@ -20,18 +20,23 @@ interface PromptDefaultProps {
   onSignIn?: () => void
   // When true all interactive buttons are disabled with a maintenance tooltip.
   maintenanceMode?: boolean
+  // A harness (an audit run) is working: Stop stops it while nothing is typed;
+  // typing brings Send back, so chatting during a long run still works.
+  harnessWorking?: boolean
+  handleStopHarness?: () => void
 }
 
 export function PromptDefault(props: PromptDefaultProps) {
-  if (props.isStreaming) {
+  const stopsHarness = !props.isStreaming && props.harnessWorking && !props.hasContent
+  if (props.isStreaming || stopsHarness) {
     return (
       <button
         type="button"
         className="ai-send-btn ai-stop-btn"
-        data-id="remix-ai-composer-send-btn"
-        title="Stop"
-        aria-label="Stop"
-        onClick={() => props.handleCancel()}
+        data-id={stopsHarness ? 'remix-ai-harness-stop-btn' : 'remix-ai-composer-send-btn'}
+        title={stopsHarness ? 'Stop the audit' : 'Stop'}
+        aria-label={stopsHarness ? 'Stop the audit' : 'Stop'}
+        onClick={() => (stopsHarness ? props.handleStopHarness?.() : props.handleCancel())}
       >
         <i className="fas fa-stop"></i>
       </button>

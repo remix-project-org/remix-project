@@ -11,6 +11,10 @@ import { aiErrorFromException, parseAIErrorEnvelope, isInsufficientCreditsError,
 import { runLightSecurityCheck, LIGHT_SECURITY_CHECK_DEFAULT_MODEL, type LightSecurityCheckOutcome, type LightSecurityCheckMode } from '@remix/remix-ai-core';
 import { buildAuditMatchSchema, buildAuditMatchPrompt, filterAuditMatches, parseLooseJson, AUDIT_CATEGORY_MATCH_PROMPT } from '@remix/remix-ai-core';
 import type { AuditMatchRequest, AuditMatchResult } from '@remix/remix-ai-core';
+import { runChecklistAudit, loadChecklistAuditJob, jobKey, auditPasses, OPEN_ENDED_PASS, runFolder, reportPath, summaryPath, HARNESS_ACTION_PREFIX, ContractSkeletonExtractor, runSlitherScan, AUDIT_PASS_PROMPT, AUDIT_SUMMARY_PROMPT, AUDIT_AUDIENCE_PROMPT } from '@remix/remix-ai-core';
+import type { ChecklistAuditJob, ChecklistAuditResult } from '@remix/remix-ai-core';
+import { AUDIT_REPORT_AUDIENCES, auditMessageId } from '@remix/remix-ai-core/audit-taxonomy';
+import { isDependencyPath } from '@remix/remix-ai-core/slither';
 import axios from 'axios';
 import { endpointUrls } from "@remix-endpoints-helper"
 import { Registry } from '@remix-project/remix-lib'
@@ -34,7 +38,7 @@ const profile = {
     'clearCaches', 'cancelRequest',
     'getAllowedModels', 'setModelAccess',
     'isUsingOwnApiKey', 'getApiKeyStatus', 'fallbackToProxy',
-    'getRouteStatus', 'audit_category_match', 'getCompletionStatus'
+    'getRouteStatus', 'audit_category_match', 'run_checklist_audit', 'start_checklist_audit', 'checklistAuditAction', 'getCompletionStatus'
   ],
   events: [
     'modelChanged',
@@ -459,6 +463,10 @@ export class RemixAIPlugin extends Plugin {
     this.on('remixaiassistant' as any, 'stopRequested', (historyMessages?: Array<{ role: 'user' | 'assistant'; content: string }>) => {
       void this.cancelRequest(historyMessages)
     })
+    // The chat's Stop while an audit runs: cancel the run's model calls.
+    this.on('remixaiassistant' as any, 'harnessStopRequested', () => {
+      this.auditAborts.forEach(controller => controller.abort())
+    })
 
     await this.initialize()
     this.completionAgent = new CodeCompletionAgent(this)
@@ -860,6 +868,263 @@ export class RemixAIPlugin extends Plugin {
         source: 'loose' as const
       }
     })
+  }
+
+  /**
+   * Run a checklist audit from the harness: one fresh-context pass per
+   * checklist, each verified on disk, summary.md last. Progress, per-checklist
+   * retry buttons and the audience picker are posted to the chat. `only`
+   * re-audits just those checklists of a known job (a retry).
+   */
+  /**
+   * Start a run and return at once. The engine runs one remixAI request at a
+   * time, so a caller awaiting a whole run would hold every other remixAI call
+   * (chat answers included) behind it for up to an hour.
+   */
+  start_checklist_audit(job: ChecklistAuditJob, only?: string[]): boolean {
+    void this.run_checklist_audit(job, only)
+    return true
+  }
+
+  async run_checklist_audit(job: ChecklistAuditJob, only?: string[]): Promise<ChecklistAuditResult | null> {
+    const key = jobKey(job)
+    // A run in progress has no summary.md yet, so the modal offers to resume it;
+    // a second runner on the same folder would pay for every pass twice.
+    if (this.runningAudits.has(key)) {
+      this.auditNote(job, 'Already running: its progress continues here.')
+      return null
+    }
+    this.runningAudits.add(key)
+    const abort = new AbortController()
+    this.auditAborts.set(key, abort)
+    const run = this.auditRun(job)
+    run.outcome = undefined
+    // A retry or resume continues the run: the last stop no longer applies.
+    run.stopNote = undefined
+    run.card = undefined
+    this.showAuditRun(job)
+
+    const result = await this.withAssistantGate(Features.AI_AUDITOR, async () => {
+      // Slither can take up to two minutes before the first pass starts: show that step too.
+      run.stage = job.compileError ? undefined : 'Running Slither'
+      this.showAuditRun(job)
+      const context = await this.checklistAuditContext(job).finally(() => { run.stage = undefined })
+      return runChecklistAudit(job, {
+        readFile: path => this.call('fileManager', 'readFile', path),
+        writeFile: async (path, content) => { await this.call('fileManager', 'writeFile', path, content) },
+        exists: path => this.call('fileManager', 'exists', path),
+        audit: task => this.auditInference(AUDIT_PASS_PROMPT, context, task, abort.signal).catch(e => {
+          // Stopped by the user: end the run, nothing to report.
+          if (abort.signal.aborted) throw Object.assign(new Error('stopped by you'), { fatal: true })
+          // Fewer items will not fix these, so the runner must not split on them.
+          const status = e?.status ?? e?.response?.status
+          if (e && typeof e === 'object' && (isInsufficientCreditsError(this.toAIError(e)) || status === 401 || status === 403 || e.name === 'AbortError')) {
+            e.fatal = true
+            // Passes catch their own errors, so report the stopping one: an outage then greys the model out in the pickers.
+            void this.call('assistantState' as any, 'reportError', this.toAIError(e)).catch(() => { /* noop */ })
+          }
+          throw e
+        }),
+        summarize: reports => this.auditInference(AUDIT_SUMMARY_PROMPT, `CONTRACT: ${job.contract} (${job.file})`, reports, abort.signal),
+        progress: event => {
+          if ('stopped' in event) run.stopNote = abort.signal.aborted ? 'You stopped the audit. Retry below, or Resume in the audit window, continues where it stopped.' : `Stopped: ${event.stopped}`
+          else run.passes.set(event.pass, { state: event.state, detail: event.detail })
+          this.showAuditRun(job)
+        }
+      }, only)
+    }).catch(e => {
+      run.outcome = `**The audit of \`${job.contract}\` could not run:** ${e?.message || e}`
+      return null
+    }).finally(() => {
+      this.runningAudits.delete(key)
+      this.auditAborts.delete(key)
+    })
+
+    if (result?.summaryPath) {
+      run.outcome = `**Audit finished:** \`${result.summaryPath}\``
+      run.card = {
+        title: 'Rewrite the audit for another reader?',
+        tree: {
+          type: 'stack',
+          direction: 'column',
+          gap: 2,
+          children: [
+            {
+              type: 'form',
+              action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'audience', key }),
+              submitLabel: 'Write it',
+              children: [{ type: 'radio_group', name: 'audience', label: 'Reader', required: true, options: AUDIT_REPORT_AUDIENCES.map(a => ({ label: a.label, value: a.slug })) }]
+            },
+            // Always a way out, outside the form so the required choice does not block it.
+            // In a row so it keeps its own size, like Write it (a column stretches its children).
+            { type: 'stack', direction: 'row', children: [{ type: 'button', style: 'secondary', label: 'Skip', action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'dismiss', key }) }]}
+          ]
+        }
+      }
+    } else if (result) {
+      run.outcome = `**The audit of \`${job.contract}\` is not complete:** ${result.failed.length} step${result.failed.length === 1 ? '' : 's'} failed, so summary.md was not written.`
+      run.card = {
+        title: 'Retry',
+        tree: {
+          // A row (wrapping) keeps each button its own size; a column would stretch them.
+          type: 'stack',
+          direction: 'row',
+          gap: 1,
+          // A stopped run (credits, auth) gets one button: the run skips every pass already reported.
+          children: [
+            ...(result.failed.some(f => f.error.startsWith('not started:'))
+              ? [{ type: 'button', style: 'primary', label: `Retry the ${result.failed.length} remaining passes`, action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'retry', key }) }]
+              : result.failed.map(f => ({
+                type: 'button',
+                style: 'primary',
+                label: f.checklist === 'summary' ? 'Retry the summary' : f.checklist === OPEN_ENDED_PASS ? 'Retry the open-ended pass' : `Retry ${f.checklist}`,
+                action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'retry', key, checklist: f.checklist })
+              }))),
+            // Always a way out; the modal's Resume still finishes the run later.
+            { type: 'button', style: 'secondary', label: 'Not now', action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'dismiss', key }) }
+          ]
+        }
+      }
+    }
+    this.showAuditRun(job)
+    return result
+  }
+
+  /** Each run's progress message: every pass with its state, notes, then the outcome and its buttons. */
+  private auditRuns = new Map<string, { passes: Map<string, { state: 'pending' | 'running' | 'done' | 'failed', detail?: string }>, notes: string[], stopNote?: string, stage?: string, outcome?: string, card?: any }>()
+
+  private auditRun(job: ChecklistAuditJob) {
+    const key = jobKey(job)
+    let run = this.auditRuns.get(key)
+    if (!run) {
+      run = { passes: new Map([...auditPasses(job), 'summary'].map(pass => [pass, { state: 'pending' as const }])), notes: []}
+      if (job.compileError) run.notes.push(`\`${job.file}\` did not compile (${job.compileError}): source-level audit, no Slither.`)
+      this.auditRuns.set(key, run)
+    }
+    return run
+  }
+
+  private auditNote(job: ChecklistAuditJob, note: string) {
+    this.auditRun(job).notes.push(note)
+    this.showAuditRun(job)
+  }
+
+  private showAuditRun(job: ChecklistAuditJob) {
+    const run = this.auditRun(job)
+    // 📄, not ✅: a finished pass means its report is written, not that the contract passed it.
+    const icon = { pending: '⬜', running: '●', done: '📄', failed: '❌' }
+    const name = (pass: string) => pass === OPEN_ENDED_PASS ? 'Open-ended pass' : pass === 'summary' ? 'summary.md' : pass
+    // <ins> survives the chat's markdown sanitizer; the chat colours it like its working dots.
+    const lines = [...run.passes].map(([pass, { state, detail }]) => state === 'running'
+      ? `- <ins>${icon.running} ${name(pass)}</ins>`
+      : state === 'done'
+        // Highlighted, and a link: the chat opens the report in the editor (#remix-open: links).
+        ? `- ${icon.done} **[${name(pass)}](#remix-open:${encodeURIComponent(pass === 'summary' ? summaryPath(job) : reportPath(job, pass))})**`
+        : `- ${icon[state]} ${name(pass)}${state === 'failed' && detail ? `: ${detail}` : ''}`)
+    const head = `**Auditing \`${job.contract}\`**: ${job.checklists.length} checklist${job.checklists.length === 1 ? '' : 's'} and an open-ended pass, into \`${runFolder(job)}/\``
+    const stage = run.stage ? [`- <ins>${icon.running} ${run.stage}</ins>`] : []
+    const working = this.runningAudits.has(jobKey(job))
+    // While the run goes, say that the list below is live.
+    const legend = working ? ['Each line updates as its pass runs', ''] : []
+    const text = [head, '', ...legend, ...stage, ...lines, ...[...run.notes, ...(run.stopNote ? [run.stopNote] : [])].map(note => `- ⚠️ ${note}`), ...(run.outcome ? ['', run.outcome] : [])].join('\n')
+    void this.call('remixaiassistant' as any, 'handleExternalMessage', text, run.card, auditMessageId(job.contract, job.run), working).catch(() => { /* assistant panel unavailable */ })
+  }
+
+  private runningAudits = new Set<string>()
+  private auditAborts = new Map<string, AbortController>()
+
+  /** A click on a retry button or the audience picker posted by run_checklist_audit. */
+  async checklistAuditAction(action: string, data?: Record<string, any>): Promise<void> {
+    let parsed: { op?: string, key?: string, checklist?: string }
+    try { parsed = JSON.parse(String(action).slice(HARNESS_ACTION_PREFIX.length)) } catch (e) { return }
+    // Opting out: the chat removes the card itself and never sends this; kept for older cards.
+    if (parsed?.op === 'dismiss') return
+    // The job comes from its run folder, never from the button itself.
+    const job = await loadChecklistAuditJob(parsed?.key, {
+      readFile: path => this.call('fileManager', 'readFile', path),
+      exists: path => this.call('fileManager', 'exists', path)
+    })
+    if (!job) {
+      void this.call('remixaiassistant' as any, 'handleExternalMessage', `That audit run is no longer in the workspace (\`audit_reports/${parsed?.key}\`), so it cannot be continued.`).catch(() => { /* panel unavailable */ })
+      return
+    }
+    // Not awaited: this is a remixAI request, and the engine would hold every other one behind the run.
+    if (parsed.op === 'retry') {
+      void this.run_checklist_audit(job, parsed.checklist ? [parsed.checklist] : undefined)
+    } else if (parsed.op === 'audience') {
+      const audience = AUDIT_REPORT_AUDIENCES.find(a => a.slug === data?.audience)
+      if (audience) void this.writeAuditAudience(job, audience)
+    }
+  }
+
+  /** The prefix every pass shares: the contract with its imports, then Slither. */
+  private async checklistAuditContext(job: ChecklistAuditJob): Promise<string> {
+    let sources: Record<string, { content: string }> = {}
+    try {
+      const abstract: any = await this.call('compilerArtefacts' as any, 'getCompilerAbstract', job.file)
+      sources = abstract?.source?.sources || {}
+    } catch (e) { /* not compiled — the file alone below */ }
+    if (!sources[job.file]) sources = { ...sources, [job.file]: { content: await this.call('fileManager', 'readFile', job.file) } }
+    // Package imports (OpenZeppelin & co.) go in as declarations only; the audited file and workspace imports stay whole.
+    // shortcut: a package is recognised by its path; upgrade if bodies of package code ever matter to a checklist.
+    const code = Object.entries(sources).map(([path, s]) => {
+      const content = s?.content ?? ''
+      if (path === job.file) return `### ${path} (under audit)\n\`\`\`solidity\n${content}\n\`\`\``
+      if (!isDependencyPath(path)) return `### ${path} (import)\n\`\`\`solidity\n${content}\n\`\`\``
+      return `### ${path} (package import, declarations only)\n\`\`\`solidity\n${ContractSkeletonExtractor.skeletonToString(ContractSkeletonExtractor.extractSkeleton(content))}\n\`\`\``
+    }).join('\n\n')
+
+    let slither = `Not run: the contract did not compile (${job.compileError}).`
+    if (!job.compileError) {
+      const scan = await runSlitherScan(this as any, job.file)
+      if (scan.ok === false) {
+        slither = `Slither failed: ${scan.error}`
+        // Said right away, not only in the run's message: the audit goes on without static analysis.
+        void this.call('notification' as any, 'toast', `Slither failed on ${job.file}: ${scan.error}. The audit continues without static analysis.`).catch(() => { /* notifications unavailable */ })
+        this.auditNote(job, `Slither failed: ${scan.error}. The audit continues without static analysis (Remix runs Slither on the compiled sources with imports made relative; the repo's slither.config.json, remappings and foundry.toml are not used).`)
+      } else {
+        const { findings, dependencyCount, omitted } = scan.brief
+        slither = findings.length
+          ? findings.map(f => `- **${f.impact}** (confidence ${f.confidence}) \`${f.check}\`${f.location ? ` at ${f.location}` : ''}: ${f.description}`).join('\n')
+          : 'No findings in the project files.'
+        if (omitted) slither += `\n- ${omitted} lower-ranked findings not listed.`
+        if (dependencyCount) slither += `\n- ${dependencyCount} findings in imported packages not listed.`
+      }
+    }
+    return `CONTRACT: ${job.contract}\nFILE: ${job.file}\n\n## Source\n\n${code}\n\n## Slither results\n\n${slither}`
+  }
+
+  private async writeAuditAudience(job: ChecklistAuditJob, audience: { label: string, slug: string }): Promise<void> {
+    const path = `${runFolder(job)}/summary_${audience.slug}.md`
+    // Busy like a run: the run's message shows its working dots, and no retry starts meanwhile.
+    const key = jobKey(job)
+    this.runningAudits.add(key)
+    this.showAuditRun(job)
+    await this.withAssistantGate(Features.AI_AUDITOR, async () => {
+      const reports = await Promise.all([summaryPath(job), ...auditPasses(job).map(c => reportPath(job, c))]
+        .map(async p => `## ${p}\n\n${await this.call('fileManager', 'readFile', p)}`))
+      const text = (await this.auditInference(AUDIT_AUDIENCE_PROMPT, reports.join('\n\n---\n\n'), `Write the version for: ${audience.label}`)).text?.trim()
+      if (!text) throw new Error('empty answer')
+      await this.call('fileManager', 'writeFile', path, text)
+      if (!(await this.call('fileManager', 'exists', path))) throw new Error('the file was not found on disk after writing it')
+      this.auditNote(job, `Wrote \`${path}\`.`)
+    }).catch(e => { this.auditNote(job, `Could not write \`${path}\`: ${e?.message || e}`) })
+      .finally(() => {
+        this.runningAudits.delete(key)
+        this.showAuditRun(job)
+      })
+  }
+
+  /** One tool-free audit call: DeepAgent with prompt caching, or the remote inferencer. */
+  private async auditInference(systemPrompt: string, context: string, task: string, signal?: AbortSignal): Promise<{ text: string, model?: string, truncated?: boolean }> {
+    if (this.deepAgentEnabled && this.deepAgentInferencer) {
+      await this.deepAgentManager.awaitReady()
+      // The awaited rebuild may have torn the inferencer down; see answer().
+      if (this.deepAgentInferencer) return this.deepAgentInferencer.audit_inference(systemPrompt, context, task, signal)
+    }
+    const option = { ...GenerationParams, stream: false, stream_result: false, return_stream_response: false }
+    const text = await this.remoteInferencer.basic_prompt(`${systemPrompt}\n\n${context}\n\n${task}`, option)
+    return { text: typeof text === 'string' ? text : String(text ?? '') }
   }
 
   async code_generation(prompt: string, params: IParams=CompletionParams): Promise<any> {

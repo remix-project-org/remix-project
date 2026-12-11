@@ -31,7 +31,7 @@ import { tool, type DynamicStructuredTool } from '@langchain/core/tools'
 import { BaseChatModel } from '@langchain/core/language_models/chat_models'
 import { IndexedDBCheckpointSaver } from '../../storage/IndexedDBCheckpointSaver'
 import type { DeepAgent } from 'deepagents'
-import { RemixDeepAgentMiddleware } from './deepAgentMiddleWare'
+import { RemixDeepAgentMiddleware, modelNeedsCacheBreakpoint } from './deepAgentMiddleWare'
 import { ContextLeakGuardMiddleware } from './contextLeakGuardMiddleware'
 import { DriftMonitorMiddleware } from './driftMonitorMiddleware'
 import { getDriftMode } from '../../helpers/driftActions'
@@ -56,11 +56,15 @@ import { resolveHarnessProfile, applyHarnessToolRules } from './harnessProfiles'
 import { StreamEventHandler } from './StreamEventHandler'
 import { InactivityTimeoutManager } from './InactivityTimeoutManager'
 import { CONVERSATION_THREAD_PREFIX, DAPP_MAX_TOKENS } from '@remix/remix-ai-core'
+
 import { Features } from '@remix-api'
 import { flattenJSON, renderTree, toAbsolutePath } from './helpers/project'
 import { finishQuickDappWorkspaceLock, onQuickDappWorkspaceLockCreated, QuickDappWorkspaceLock } from '@remix-ui/helper'
 import { clearQuickDappGenerationContext } from '../../helpers/quickDappGenerationContext'
 import { clearQuickDappDocsContext } from '../../helpers/quickDappDocsContext'
+
+/** Longest one audit pass may take; a pass of a split checklist is far shorter. */
+const AUDIT_CALL_TIMEOUT_MS = 10 * 60_000
 
 /**
  * Whether a model is fit for code generation is now read from the backend
@@ -699,6 +703,42 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
     messages.push(new HumanMessage(prompt))
 
     return await generateStructured(await this.pinnedModel(), schema, messages, { maxRepairs: 1, ...opts })
+  }
+
+  /**
+   * One fresh-context, tool-free call for a harness-driven audit pass.
+   *
+   * `sharedContext` (contract, imports, Slither) is identical across every pass
+   * of a run, so it closes the system prompt behind a cache breakpoint and the
+   * provider bills it once. Pinned model, like structured_inference: audit
+   * verdicts never come from a fallback.
+   */
+  async audit_inference(systemPrompt: string, sharedContext: string, task: string, signal?: AbortSignal): Promise<{ text: string, model?: string, truncated?: boolean }> {
+    if (!this.model) {
+      throw new DeepAgentError(
+        'Model not initialized',
+        DeepAgentErrorType.INITIALIZATION_FAILED
+      )
+    }
+    const model = await this.pinnedModel()
+    const system = new SystemMessage({
+      content: [
+        { type: 'text', text: systemPrompt },
+        { type: 'text', text: sharedContext, ...(modelNeedsCacheBreakpoint(model) ? { cache_control: { type: 'ephemeral' } } : {}) }
+      ] as any
+    })
+    // A connection that stays open with no data would hold the audit forever. A
+    // TimeoutError (not an AbortError) is not fatal: the runner splits and retries.
+    const timeout = AbortSignal.timeout(AUDIT_CALL_TIMEOUT_MS)
+    const response = await model.invoke([system, new HumanMessage(task)], { signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
+    const metadata: any = response?.response_metadata
+    // 'length' (OpenRouter, Ollama) or 'max_tokens' (Anthropic, Bedrock): the answer hit the output limit.
+    const finish = metadata?.finish_reason ?? metadata?.stop_reason ?? metadata?.stopReason ?? metadata?.done_reason
+    return {
+      text: contentToText(response?.content as any),
+      model: metadata?.model_name || metadata?.model || undefined,
+      truncated: /^(length|max_tokens)$/.test(String(finish ?? ''))
+    }
   }
 
   /**

@@ -335,6 +335,18 @@ export function computeLoadedCategories(data: AuditChecklistNode[] | undefined, 
 
 const baseName = (entry: string): string => entry.split('/').filter(Boolean).pop() ?? entry
 
+/**
+ * Id of the one chat message that shows an audit run's progress, shared by the
+ * audit window (its first line) and the harness (every update after it).
+ */
+export const auditMessageId = (contract: string, run: string): string => `audit-run:${contract}/${run}`
+
+/** A new run folder name, `run-YYYY-MM-DD-HHMMSS` in local time. */
+export function newRunId(now = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `run-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+}
+
 /** The newest `run-YYYY-MM-DD-HHMMSS` folder in a listing (names sort by time), or null. */
 export function latestRunFolder(entries: string[]): string | null {
   const runs = entries.map(baseName).filter(name => /^run-\d{4}-\d{2}-\d{2}-\d{6}$/.test(name)).sort()
@@ -377,11 +389,6 @@ export const AUDIT_REPORT_AUDIENCES: AuditReportAudience[] = [
   { label: 'End users / community', slug: 'end_users', focus: 'short public-facing note on what was checked and what it means for funds' },
   { label: 'Compliance / risk officers', slug: 'compliance', focus: 'controls coverage, residual risk, evidence trail and sign-off checklist' }
 ]
-
-/** `"Beginners, Decision makers, …"` — labels only, where focus would bloat. */
-export function renderAudienceLabels(audiences: AuditReportAudience[] = AUDIT_REPORT_AUDIENCES): string {
-  return audiences.map(a => a.label).join(', ')
-}
 
 /**
  * `"Project managers -> summary_project_managers.md (work breakdown, …)"`.
