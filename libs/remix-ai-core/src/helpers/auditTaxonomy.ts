@@ -377,6 +377,8 @@ export function resolveAuditModel(models: ReadonlyArray<AIModel>, id: string, pr
   }
 }
 
+export const auditMessageId = (contract: string, run: string): string => `audit-run:${contract}/${run}`
+
 /** A new run folder name, `run-YYYY-MM-DD-HHMMSS` in local time. */
 export function newRunId(now = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, '0')

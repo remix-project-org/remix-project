@@ -83,14 +83,27 @@ export interface RemixUiRemixAiAssistantProps {
   onOpenSkillsModal?: () => void
   onOpenChecklistModal?: (mode?: 'audit' | 'checklist') => void
 }
+/**
+ * Adds an assistant message, or updates the one with `id` in place: a
+ * long-running harness keeps one message for its progress instead of
+ * posting a new one per step. A fresh payload makes its buttons live again.
+ */
+function upsertAssistantMessage(prev: ChatMessage[], text: string, uiComponent?: any, id?: string, timestamp = Date.now()): ChatMessage[] {
+  const at = id ? prev.findIndex(m => m.id === id) : -1
+  if (at === -1) return [...prev, { id: id || crypto.randomUUID(), role: 'assistant', content: text, timestamp, sentiment: 'none', uiComponent }]
+  const next = [...prev]
+  next[at] = { ...prev[at], content: text, uiComponent, uiComponentStale: false }
+  return next
+}
+
 export interface RemixUiRemixAiAssistantHandle {
   /** Programmatically send a prompt to the chat (returns after processing starts) */
   sendChat: (prompt: string, isEditorCodeAnalysis?: boolean, metadata?: ChatPromptMetadata) => Promise<void>
   submitCurrentInput: () => Promise<void>
   /** Focus the prompt; `highlight` also plays the one-shot spotlight around the prompt box */
   focusInput: (options?: { highlight?: boolean }) => void
-  /** `uiComponent` attaches a generative-UI payload, e.g. harness retry buttons */
-  addAssistantMessage: (text: string, uiComponent?: any) => void
+  /** `uiComponent` attaches a generative-UI payload, e.g. harness retry buttons; `id` updates that message in place */
+  addAssistantMessage: (text: string, uiComponent?: any, id?: string) => void
   clearChat: () => void
   /** Returns current chat history array */
   getHistory: () => ChatMessage[]
@@ -419,7 +432,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   useEffect(() => {
     const external = props.plugin.externalMessage
     if (external?.text) {
-      setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'assistant', content: external.text, timestamp: external.timestamp, sentiment: 'none', uiComponent: external.uiComponent }])
+      setMessages(prev => upsertAssistantMessage(prev, external.text, external.uiComponent, external.id, external.timestamp))
       props.plugin.externalMessage = null
     }
   }, [props.plugin.externalMessage])
@@ -3331,9 +3344,9 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
         }
         box.addEventListener('animationend', done)
       },
-      addAssistantMessage: (text: string, uiComponent?: any) => {
+      addAssistantMessage: (text: string, uiComponent?: any, id?: string) => {
         if (!text) return
-        setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'assistant', content: text, timestamp: Date.now(), sentiment: 'none', uiComponent }])
+        setMessages(prev => upsertAssistantMessage(prev, text, uiComponent, id))
       },
       clearChat: () => {
         setMessages([])

@@ -46,8 +46,16 @@ export interface ChecklistAuditIO {
   audit: (task: string) => Promise<AuditAnswer>
   /** Builds summary.md from the open-ended report and every checklist report. */
   summarize: (reports: string) => Promise<AuditAnswer>
-  progress?: (message: string) => void
+  progress?: (event: AuditProgressEvent) => void
 }
+
+/**
+ * One step of a run, for a progress view that shows every pass in one place.
+ * `summary` is the pass name of the summary.md step.
+ */
+export type AuditProgressEvent =
+  | { pass: string, state: 'running' | 'done' | 'failed', detail?: string }
+  | { stopped: string }
 
 export interface ChecklistAuditResult {
   done: string[]
@@ -146,9 +154,12 @@ export async function runChecklistAudit(job: ChecklistAuditJob, io: ChecklistAud
   const targets = only ? passes.filter(c => only.includes(c)) : passes
   await io.writeFile(jobPath(job), JSON.stringify(job, null, 2))
   const pending: string[] = []
-  for (const checklist of targets) {
-    if (await io.exists(reportPath(job, checklist))) result.done.push(checklist)
-    else pending.push(checklist)
+  for (const pass of passes) {
+    // Reported in an earlier run: shown as done, never redone.
+    if (await io.exists(reportPath(job, pass))) {
+      if (targets.includes(pass)) result.done.push(pass)
+      io.progress?.({ pass, state: 'done', detail: 'already reported' })
+    } else if (targets.includes(pass)) pending.push(pass)
   }
 
   /** Audit some items; a failed pass on several items is halved and retried, down to one item. */
@@ -182,8 +193,10 @@ export async function runChecklistAudit(job: ChecklistAuditJob, io: ChecklistAud
   const auditOne = async (checklist: string) => {
     if (stopped) {
       result.failed.push({ checklist, error: `not started: ${stopped}` })
+      io.progress?.({ pass: checklist, state: 'failed', detail: 'not started' })
       return
     }
+    io.progress?.({ pass: checklist, state: 'running' })
     try {
       const parts: string[] = []
       const served = new Set<string>()
@@ -199,13 +212,14 @@ export async function runChecklistAudit(job: ChecklistAuditJob, io: ChecklistAud
       await io.writeFile(path, header + parts.join('\n\n'))
       if (!(await io.exists(path))) throw new Error('the report was not found on disk after writing it')
       result.done.push(checklist)
-      io.progress?.(`Wrote \`${path}\` (${result.done.length} of ${passes.length}).`)
+      io.progress?.({ pass: checklist, state: 'done', detail: path })
     } catch (e) {
       result.failed.push({ checklist, error: errorText(e) })
+      io.progress?.({ pass: checklist, state: 'failed', detail: errorText(e) })
       if ((e as any)?.fatal && !stopped) {
         stopped = errorText(e)
-        io.progress?.(`Stopping the audit: ${stopped}`)
-      } else if (!(e as any)?.fatal) io.progress?.(`Checklist \`${checklist}\` failed: ${errorText(e)}`)
+        io.progress?.({ stopped })
+      }
     }
   }
 
@@ -219,6 +233,7 @@ export async function runChecklistAudit(job: ChecklistAuditJob, io: ChecklistAud
   for (const pass of passes) {
     if (!(await io.exists(reportPath(job, pass)))) return result
   }
+  io.progress?.({ pass: 'summary', state: 'running' })
   try {
     const reports = await Promise.all(passes.map(async c => `## ${reportPath(job, c)}\n\n${await io.readFile(reportPath(job, c))}`))
     const served = new Set<string>()
@@ -228,8 +243,10 @@ export async function runChecklistAudit(job: ChecklistAuditJob, io: ChecklistAud
     await io.writeFile(path, `# Audit Summary — ${job.contract}\n\n` + modelLine(job, served) + summary)
     if (!(await io.exists(path))) throw new Error('summary.md was not found on disk after writing it')
     result.summaryPath = path
+    io.progress?.({ pass: 'summary', state: 'done', detail: path })
   } catch (e) {
     result.failed.push({ checklist: 'summary', error: errorText(e) })
+    io.progress?.({ pass: 'summary', state: 'failed', detail: errorText(e) })
   }
   return result
 }

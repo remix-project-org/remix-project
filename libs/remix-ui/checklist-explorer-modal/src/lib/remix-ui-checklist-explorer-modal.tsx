@@ -9,6 +9,7 @@ import {
   latestRunFolder,
   unfinishedRunProgress,
   newRunId,
+  auditMessageId,
   loadAuditModel,
   saveAuditModel,
   AuditMatch,
@@ -637,11 +638,10 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
 
       if (!written.length) throw new Error('No checklist could be generated for the selection')
 
-      // Say what landed on disk — a UI-only bubble, so the audit instruction
-      // below has to repeat the contract rather than rely on it.
+      // Checklist mode: say what landed on disk. Audit mode: the run's progress message lists the checklists.
       const itemCount = written.reduce((total, entry) => total + entry.items, 0)
       const labelText = written.map(entry => entry.label).join(', ')
-      try {
+      if (!isAuditMode) try {
         const summary = `Saved ${written.length} checklist${written.length === 1 ? '' : 's'} for \`${contractName}\` (${matchTarget}) in \`${contractDir}/\` — ${labelText} (${itemCount} item${itemCount === 1 ? '' : 's'} total).`
         await plugin.call('remixaiassistant', 'handleExternalMessage', summary)
       } catch (e) {
@@ -770,26 +770,18 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
   const startAudit = async (runId: string, verb = 'Auditing') => {
     onClose()
 
-    // The modal is already gone, so the chat is the only place left to say
-    // what is happening during a compile that can take several seconds.
-    const say = async (message: string) => {
-      try {
-        await plugin?.call('remixaiassistant', 'handleExternalMessage', message)
-      } catch (e) { /* assistant panel unavailable — the audit still runs */ }
-    }
-
-    await say(`Compiling \`${matchTarget}\` so the audit tools have artifacts to analyse...`)
+    // The modal is already gone: the run's one chat message says what happens during a compile
+    // that can take seconds, then the harness takes that message over for the run's progress.
+    try {
+      await plugin?.call('remixaiassistant', 'handleExternalMessage', `${verb} \`${contractName}\`: compiling \`${matchTarget}\` so the audit tools have artifacts to analyse...`, undefined, auditMessageId(contractName, runId))
+    } catch (e) { /* assistant panel unavailable — the audit still runs */ }
+    // A contract that does not compile is still worth a source-level review: the
+    // run goes on and its progress message notes that Slither did not run.
     const compiled = await compileForAudit(matchTarget)
-    if (!compiled.ok) {
-      // A contract that does not compile is still worth a source-level review,
-      // so this reports rather than blocks; the passes are told Slither did not run.
-      await say(`\`${matchTarget}\` did not compile — ${compiled.reason}. Continuing with a source-level audit; Slither and anything else needing artifacts will not be available.`)
-    }
     // The reports name the model that wrote them, so a reader can tell runs apart.
     let model: string | undefined
     try { model = await plugin?.call('remixAI', 'getSelectedModel') || undefined } catch (e) { /* no selection to report */ }
 
-    await say(`${verb} \`${contractName}\` (${matchTarget}) with ${auditScopeLabels.length} checklist${auditScopeLabels.length === 1 ? '' : 's'} (${auditScopeLabels.join(', ')})...`)
     // Not awaited: a run can take most of an hour and reports its own outcome in the chat.
     Promise.resolve(plugin?.call('remixAI', 'run_checklist_audit', {
       contract: contractName,
@@ -800,7 +792,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
       model: auditModel?.id || model,
       modelProvider: auditModel?.provider,
       compileError: compiled.ok ? undefined : compiled.reason || 'unknown error'
-    })).catch(e => say(`The audit could not start: ${e instanceof Error ? e.message : String(e)}`))
+    })).catch(e => plugin?.call('remixaiassistant', 'handleExternalMessage', `The audit could not start: ${e instanceof Error ? e.message : String(e)}`, undefined, auditMessageId(contractName, runId)).catch(() => { /* panel unavailable */ }))
   }
 
   /**
@@ -825,14 +817,6 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
     // Only reachable with nothing newly ticked — the button hides as soon as the
     // user picks a category, because from then on the footer's audit button
     // carries the whole scope (and writes the new picks before auditing).
-    try {
-      const itemCount = auditScopePaths.reduce((total, path) => total + countItemsForCategory(path), 0)
-      const summary = `Reusing ${auditScopeLabels.length} checklist${auditScopeLabels.length === 1 ? '' : 's'} already saved for \`${contractName}\` (${matchTarget}) in \`${contractDir}/\` — ${auditScopeLabels.join(', ')} (${itemCount} item${itemCount === 1 ? '' : 's'} total).`
-      await plugin.call('remixaiassistant', 'handleExternalMessage', summary)
-    } catch (e) {
-      // assistant panel unavailable — still hand off below
-    }
-
     await startAudit(newRunId())
   }
 
@@ -849,11 +833,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
       value: `${unfinishedRun.reportsDone}/${auditScopePaths.length}`,
       isClick: true
     })
-    try {
-      await plugin.call('remixaiassistant', 'handleExternalMessage', `Resuming \`${unfinishedRun.run}\` for \`${contractName}\` — ${unfinishedRun.reportsDone} of ${auditScopePaths.length} checklist report${auditScopePaths.length === 1 ? '' : 's'} already written; only the rest will be audited.`)
-    } catch (e) {
-      // assistant panel unavailable — still hand off below
-    }
+    // The run's progress message shows the reports already written as done.
     await startAudit(unfinishedRun.run, 'Resuming the audit of')
   }
 
