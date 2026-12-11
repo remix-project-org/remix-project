@@ -61,7 +61,7 @@ export interface ChatHistoryComponentProps {
   allowedMcps: string[]
   /** Marks a rendered component as answered so it stops accepting clicks. */
   onUiComponentAnswered?: (msgId: string) => void
-  onHarnessAction?: (action: string, data?: Record<string, any>) => void
+  onHarnessAction?: (action: string, data: Record<string, any> | undefined, msgId: string) => void
   /** DApp update review handlers */
   onDappReviewAcceptAll?: (msgId: string) => void
   onDappReviewRevertAll?: (msgId: string) => void
@@ -418,7 +418,7 @@ export const ChatHistoryComponent: React.FC<ChatHistoryComponentProps> = ({
                         if (msg.uiComponentStale) return
                         if (action.startsWith(HARNESS_ACTION_PREFIX)) {
                           onUiComponentAnswered?.(msg.id)
-                          onHarnessAction?.(action, data)
+                          onHarnessAction?.(action, data, msg.id)
                           return
                         }
                         const text = data && Object.keys(data).length > 0

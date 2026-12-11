@@ -2201,7 +2201,14 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   }, [])
 
   /** Harness buttons (audit retry, audience picker) go to remixAI, never to the model. */
-  const handleHarnessAction = useCallback((action: string, data?: Record<string, any>) => {
+  const handleHarnessAction = useCallback((action: string, data: Record<string, any> | undefined, msgId: string) => {
+    let op: string | undefined
+    try { op = JSON.parse(action.slice(HARNESS_ACTION_PREFIX.length))?.op } catch (e) { /* not ours to parse */ }
+    // Skip / Not now: the card goes away entirely, nothing for the harness to do.
+    if (op === 'dismiss') {
+      setMessages(prev => prev.map(m => m.id === msgId ? { ...m, uiComponent: undefined, uiComponentStale: false } : m))
+      return
+    }
     void props.plugin.call('remixAI', 'checklistAuditAction', action, data).catch((e: any) => remixAILogger.warn('[Harness] action failed', e))
   }, [props.plugin])
 
