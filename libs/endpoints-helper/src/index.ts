@@ -59,6 +59,8 @@ export type EndpointUrls = {
   langfuse: string
   zkverify: string;
   arkiv: string;
+  noir: string;
+  noirWebSocket: string;
 };
 
 /**
@@ -66,7 +68,7 @@ export type EndpointUrls = {
  * Paths reflect the production /.well-known/remix-config manifest hosted at
  * https://api.remix.live where services are grouped under /endpoints, /ai, etc.
  */
-const servicePathMap: Record<keyof Omit<EndpointUrls, 'solidityScanWebSocket' | 'membershipRequests'>, string> = {
+const servicePathMap: Record<keyof Omit<EndpointUrls, 'solidityScanWebSocket' | 'membershipRequests' | 'noirWebSocket'>, string> = {
   corsProxy: 'endpoints/corsproxy',
   mcpCorsProxy: 'mcp',
   solidityScan: 'endpoints/solidityscan',
@@ -108,7 +110,8 @@ const servicePathMap: Record<keyof Omit<EndpointUrls, 'solidityScanWebSocket' | 
   langchain: 'ai/langchain',
   langfuse: 'ai/langfuse',
   zkverify: 'zkverify',
-  arkiv: 'endpoints/arkiv'
+  arkiv: 'endpoints/arkiv',
+  noir: 'noir'
 };
 
 /** Build all endpoint URLs from a single base URL */
@@ -120,14 +123,18 @@ function buildUrls(baseUrl: string): EndpointUrls {
     (urls as any)[key] = `${base}/${path}`;
   }
 
+  console.log('[endpoints-helper] Built endpoint URLs from base:', base, urls);
+
   // Derived endpoints
   urls.membershipRequests = `${base}/permissions/membership-requests/anonymous`;
 
-  // WebSocket variant
+  // WebSocket variants
   if (base.startsWith('https://')) {
     urls.solidityScanWebSocket = `${base}/${servicePathMap.solidityScan}`.replace('https://', 'wss://');
+    urls.noirWebSocket = `${base}/${servicePathMap.noir}/ws/`.replace('https://', 'wss://');
   } else {
     urls.solidityScanWebSocket = `${base}/${servicePathMap.solidityScan}`.replace('http://', 'ws://');
+    urls.noirWebSocket = `${base}/${servicePathMap.noir}/ws/`.replace('http://', 'ws://');
   }
 
   return urls;
@@ -205,6 +212,18 @@ export function updateEndpoints(config: RemixConfig): void {
     endpointUrls.solidityScanWebSocket = config.websockets.solidityScan;
   } else if (endpointUrls.solidityScan) {
     endpointUrls.solidityScanWebSocket = endpointUrls.solidityScan
+      .replace('https://', 'wss://')
+      .replace('http://', 'ws://');
+  }
+
+  console.log('[endpoints-helper] Updated endpoint URLs from discovery:', endpointUrls);
+  // Noir compiler WebSocket from discovery, or derived from its HTTP endpoint
+  if (config.websockets?.noir) {
+    endpointUrls.noirWebSocket = config.websockets.noir;
+    console.log('[endpoints-helper] Updated Noir WebSocket URL from discovery:', endpointUrls.noirWebSocket);
+    console.log(endpointUrls)
+  } else if (endpointUrls.noir) {
+    endpointUrls.noirWebSocket = `${endpointUrls.noir}/ws/`
       .replace('https://', 'wss://')
       .replace('http://', 'ws://');
   }
