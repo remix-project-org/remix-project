@@ -180,7 +180,8 @@ export const CompilerApiMixin = (Base) => class extends Base {
       currentVersion: compilerState.currentVersion,
       evmVersion: compilerState.evmVersion,
       optimize: compilerState.optimize,
-      runs: compilerState.runs
+      runs: compilerState.runs,
+      viaIR: !!compilerState.viaIR
     }
     if (this.data.loading) {
       compilerDetails.currentVersion = this.data.loadingUrl

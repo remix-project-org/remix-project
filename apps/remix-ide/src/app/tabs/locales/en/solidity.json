@@ -9,6 +9,7 @@
   "solidity.includeNightlyBuilds": "Include nightly builds",
   "solidity.downloadedCompilers": "Show downloaded only",
   "solidity.autoCompile": "Auto compile",
+  "solidity.viaIR": "Via IR",
   "solidity.hideWarnings": "Hide warnings",
   "solidity.enableHardhat": "Compile with Hardhat",
   "solidity.learnHardhat": "Learn how to use Hardhat Compilation",

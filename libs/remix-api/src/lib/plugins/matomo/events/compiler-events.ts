@@ -1,6 +1,6 @@
 /**
  * Compiler Events - Solidity compilation and related tracking events
- * 
+ *
  * This file contains all compilation-related Matomo events.
  */
 
@@ -8,7 +8,7 @@ import { MatomoEventBase } from '../core/base-types';
 
 export interface CompilerEvent extends MatomoEventBase {
   category: 'compiler';
-  action: 
+  action:
     | 'compiled'
     | 'compilationResult'
     | 'compilerDetails';
@@ -16,7 +16,7 @@ export interface CompilerEvent extends MatomoEventBase {
 
 export interface SolidityCompilerEvent extends MatomoEventBase {
   category: 'solidityCompiler';
-  action: 
+  action:
     | 'runStaticAnalysis'
     | 'openPreDeployChecks'
     | 'solidityScan'
@@ -26,7 +26,7 @@ export interface SolidityCompilerEvent extends MatomoEventBase {
 
 export interface CompilerContainerEvent extends MatomoEventBase {
   category: 'compilerContainer';
-  action: 
+  action:
     | 'compile'
     | 'compileAndRun'
     | 'autoCompile'
@@ -34,6 +34,7 @@ export interface CompilerContainerEvent extends MatomoEventBase {
     | 'hideWarnings'
     | 'optimization'
     | 'useConfigurationFile'
+    | 'viaIR'
     | 'compilerSelection'
     | 'languageSelection'
     | 'evmVersionSelection'
@@ -47,8 +48,4 @@ export interface CompilerContainerEvent extends MatomoEventBase {
     | 'compileWith'
     | 'copyDevRunScriptTag';
 }
-
-
-
-
 

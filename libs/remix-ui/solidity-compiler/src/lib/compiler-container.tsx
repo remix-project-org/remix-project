@@ -48,6 +48,7 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
 
   const [state, setState] = useState({
     autoCompile: false,
+    viaIR: false,
     useFileConfiguration: false,
     matomoAutocompileOnce: true,
     optimize: false,
@@ -178,6 +179,10 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
         const autocompile = ((await api.getAppParameter('autoCompile')) as boolean) || false
         const includeNightlies = ((await api.getAppParameter('includeNightlies')) as boolean) || false
         const useFileConfiguration = ((await api.getAppParameter('useFileConfiguration')) as boolean) || false
+        // remix.config.json wins when it says, so the toggle matches what a config-file build uses.
+        const configViaIR = await readConfigViaIR()
+        const viaIR = typeof configViaIR === 'boolean' ? configViaIR : ((await api.getAppParameter('viaIR')) as boolean) || false
+        compileTabLogic.setViaIR(viaIR)
 
         setState((prevState) => {
           const params = api.getCompilerQueryParameters()
@@ -189,6 +194,7 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
           return {
             ...prevState,
             autoCompile: autocompile,
+            viaIR,
             includeNightlies: includeNightlies,
             useFileConfiguration: useFileConfiguration,
             optimize: optimize,
@@ -708,6 +714,62 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
     })
   }
 
+  /** The `solidity-compiler` settings object in remix.config.json, or in the file it points to. */
+  const readCompilerConfig = async (): Promise<{ file: string, root: any, config: any } | null> => {
+    if (!(await api.fileExists(remixConfigPath))) return null
+    const root = JSON.parse((await api.readFile(remixConfigPath)) || '{}')
+    const entry = root['solidity-compiler']
+    if (typeof entry === 'string') {
+      if (!entry.endsWith('.json') || !(await api.fileExists(entry))) return null
+      return { file: entry, root: null, config: JSON.parse((await api.readFile(entry)) || '{}') }
+    }
+    return { file: remixConfigPath, root, config: entry || null }
+  }
+
+  const readConfigViaIR = async (): Promise<boolean | undefined> => {
+    try {
+      const viaIR = (await readCompilerConfig())?.config?.settings?.viaIR
+      return typeof viaIR === 'boolean' ? viaIR : undefined
+    } catch (e) {
+      return undefined
+    }
+  }
+
+  /**
+   * Writes the toggle into remix.config.json (`solidity-compiler.settings`), or into
+   * the compiler config file it points to, creating the entry when there is none:
+   * on, `viaIR: true` with the optimizer enabled; off, `viaIR` removed.
+   */
+  const syncViaIRToConfig = async (viaIR: boolean) => {
+    try {
+      const found = await readCompilerConfig()
+      const config = found?.config || JSON.parse(configFileContent)
+      const settings = { ...(config.settings || {}) }
+      if (viaIR) {
+        settings.viaIR = true
+        settings.optimizer = { ...(settings.optimizer || {}), enabled: true, runs: settings.optimizer?.runs ?? (parseInt(state.runs) || 200) }
+      } else {
+        delete settings.viaIR
+      }
+      const updated = { ...config, settings }
+      if (found && !found.root) await api.writeFile(found.file, JSON.stringify(updated, null, 2))
+      else await api.writeFile(remixConfigPath, JSON.stringify({ ...(found?.root || {}), 'solidity-compiler': updated }, null, 2))
+    } catch (e) {
+      ;(api as any).call('notification', 'toast', `Could not update ${remixConfigPath}: ${e?.message || e}`)
+    }
+  }
+
+  const handleViaIRChange = async (checked: boolean) => {
+    trackMatomoEvent({ category: 'compilerContainer', action: 'viaIR', name: checked ? 'enabled' : 'disabled', isClick: true })
+    api.setAppParameter('viaIR', checked)
+    compileTabLogic.setViaIR(checked)
+    setState((prevState) => ({ ...prevState, viaIR: checked }))
+    // viaIR is run with the optimizer on, as in remix.config.json.
+    if (checked && !state.optimize) handleOptimizeChange(true)
+    await syncViaIRToConfig(checked)
+    if (state.autoCompile) compile()
+  }
+
   const handleOptimizeChange = (value) => {
     const checked = !!value
 
@@ -889,6 +951,12 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
             onlyDownloaded={state.onlyDownloaded}
             onOnlyDownloadedChange={handleOnlyDownloadedChange}
           />
+          <div className="sc-set-row sc-auto" title="Compile through the IR pipeline (solc viaIR), with the optimizer on. Fixes &quot;Stack too deep&quot;; saved in remix.config.json.">
+            <label className="n" htmlFor="viaIR"><FormattedMessage id="solidity.viaIR" /></label>
+            <span data-id="compilerContainerViaIR">
+              <ToggleSwitch id="viaIR" isOn={state.viaIR} onClick={() => void handleViaIRChange(!state.viaIR)} />
+            </span>
+          </div>
         </>
       )}
 
