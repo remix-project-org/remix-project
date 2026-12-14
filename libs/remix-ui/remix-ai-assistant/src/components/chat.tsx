@@ -365,7 +365,6 @@ export const ChatHistoryComponent: React.FC<ChatHistoryComponentProps> = ({
               {msg.role === 'assistant' && <AssistantHead theme={theme} />}
               <div className="ai-turn-body">
                 {/* Finished: "Used N tools" above the answer. Live: under it, next to the dots. */}
-                {msg.role === 'assistant' && !isLive && <AgentActivity msg={msg} live={false} />}
                 {msg.role === 'assistant' && msg.todos && msg.todos.length > 0 && <TaskPlan todos={msg.todos} />}
                 {attachments}
                 {msg.attachments?.some(att => att.source === 'ai-capture') && (
@@ -446,7 +445,8 @@ export const ChatHistoryComponent: React.FC<ChatHistoryComponentProps> = ({
                   </div>
                 )}
 
-                {msg.role === 'assistant' && isLive && <AgentActivity msg={msg} live />}
+                {/* The tool steps close the message, while it streams and once it is done; one place keeps an opened list open */}
+                {msg.role === 'assistant' && <AgentActivity msg={msg} live={isLive} />}
 
                 {isLast && (isLive || showThinking) && (pendingApprovalCount > 0 ? <WaitingForApproval count={pendingApprovalCount} /> : <ThinkingDots />)}
                 {/* A harness still working on this message (an audit run): its own dots, wherever the message sits */}
