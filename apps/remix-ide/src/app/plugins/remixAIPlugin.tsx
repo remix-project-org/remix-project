@@ -974,12 +974,16 @@ export class RemixAIPlugin extends Plugin {
           children: [
             ...(result.failed.some(f => f.error.startsWith('not started:'))
               ? [{ type: 'button', style: 'primary', label: `Retry the ${result.failed.length} remaining passes`, action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'retry', key }) }]
-              : result.failed.map(f => ({
-                type: 'button',
-                style: 'primary',
-                label: f.checklist === 'summary' ? 'Retry the summary' : f.checklist === OPEN_ENDED_PASS ? 'Retry the open-ended pass' : `Retry ${f.checklist}`,
-                action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'retry', key, checklist: f.checklist })
-              }))),
+              : [
+                // One click for every failed pass: a retry with no checklist redoes all the missing reports.
+                ...(result.failed.length > 1 ? [{ type: 'button', style: 'primary', label: `Retry all ${result.failed.length} failed`, action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'retry', key }) }] : []),
+                ...result.failed.map(f => ({
+                  type: 'button',
+                  style: result.failed.length > 1 ? 'secondary' : 'primary',
+                  label: f.checklist === 'summary' ? 'Retry the summary' : f.checklist === OPEN_ENDED_PASS ? 'Retry the open-ended pass' : `Retry ${f.checklist}`,
+                  action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'retry', key, checklist: f.checklist })
+                }))
+              ]),
             // Always a way out; the modal's Resume still finishes the run later.
             { type: 'button', style: 'secondary', label: 'Not now', action: HARNESS_ACTION_PREFIX + JSON.stringify({ op: 'dismiss', key }) }
           ]
