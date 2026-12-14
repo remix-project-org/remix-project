@@ -258,9 +258,19 @@ export const ChatHistoryComponent: React.FC<ChatHistoryComponentProps> = ({
     })
   }
 
-  // File links in answers (e.g. an audit's written reports) open in the editor.
-  const openWorkspaceFile = (path: string) => {
-    plugin?.call('fileManager', 'open', path).catch((e: any) => remixAILogger.warn('[chat] could not open', path, e))
+  // File links in answers (e.g. an audit's written reports) open the way the file explorer
+  // opens them: Markdown rendered in the doc-viewer, anything else in the editor.
+  const openWorkspaceFile = async (path: string) => {
+    try {
+      if (path.toLowerCase().endsWith('.md')) {
+        await plugin?.call('doc-viewer' as any, 'viewDocs', [path])
+        await plugin?.call('tabs' as any, 'focus', 'doc-viewer')
+      } else {
+        await plugin?.call('fileManager', 'open', path)
+      }
+    } catch (e) {
+      remixAILogger.warn('[chat] could not open', path, e)
+    }
   }
 
   // The thinking dots sit at the end of the streaming answer. Before that
