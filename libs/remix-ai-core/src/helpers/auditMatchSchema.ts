@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { AuditMatchRequest, renderTaxonomyBlock } from './auditTaxonomy'
+import { AuditMatchRequest, AUDIT_MAX_MATCHES, renderTaxonomyBlock } from './auditTaxonomy'
 
 /** Skeleton digest ceiling. Sections are trimmed in priority order below. */
 const MAX_SKELETON_CHARS = 8000
@@ -8,7 +8,7 @@ const MAX_TAXONOMY_CHARS = 12000
 /**
  * Schema for the model's reply.
  */
-export function buildAuditMatchSchema(allowedPaths: string[], maxMatches = 25) {
+export function buildAuditMatchSchema(allowedPaths: string[], maxMatches = AUDIT_MAX_MATCHES) {
   return z.object({
     matches: z.array(z.object({
       path: z.string().describe(
@@ -62,7 +62,7 @@ export function trimSkeleton(skeleton: string, maxChars = MAX_SKELETON_CHARS): s
  * AUDIT_CATEGORY_MATCH_PROMPT; everything here is per-contract data.
  */
 export function buildAuditMatchPrompt(request: AuditMatchRequest): { system: string; human: string } {
-  const maxMatches = request.maxMatches ?? 25
+  const maxMatches = request.maxMatches ?? AUDIT_MAX_MATCHES
   const taxonomy = request.taxonomy ?? []
   const contract = request.contract ?? { path: 'unknown', skeleton: '' }
 

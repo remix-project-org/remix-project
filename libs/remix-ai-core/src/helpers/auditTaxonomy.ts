@@ -41,6 +41,9 @@ export interface AuditMatchContract {
   contractNames?: string[]
 }
 
+/** Most categories one AI match may return; the prompt, schema, filter and plugin all use it. */
+export const AUDIT_MAX_MATCHES = 25
+
 export interface AuditMatchRequest {
   contract: AuditMatchContract
   taxonomy: AuditTaxonomyEntry[]
@@ -210,7 +213,7 @@ function coerceConfidence(value: unknown): AuditMatchConfidence {
 export function filterAuditMatches(
   parsed: unknown,
   allowedPaths: string[],
-  maxMatches = 25
+  maxMatches = AUDIT_MAX_MATCHES
 ): { matches: AuditMatch[]; discarded: string[] } {
   const empty = { matches: [] as AuditMatch[], discarded: [] as string[] }
   const rawMatches = (parsed as any)?.matches

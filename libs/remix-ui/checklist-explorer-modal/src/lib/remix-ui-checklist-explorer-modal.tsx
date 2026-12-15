@@ -250,8 +250,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
         return Promise.race([
           plugin.call('remixAI', 'audit_category_match', {
             contract: { path: matchTarget, skeleton, contractNames: contractNamesByFile[matchTarget] ?? []},
-            taxonomy: buildAuditTaxonomy(checklistData as any),
-            maxMatches: 25
+            taxonomy: buildAuditTaxonomy(checklistData as any)
           }),
           timeout
         ])
@@ -710,15 +709,18 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
       await new Promise<void>((resolve) => {
         let settled = false
         let watchdog: ReturnType<typeof setTimeout> | null = null
+        let onFinished: (file?: string) => void
         const done = () => {
           if (settled) return
           settled = true
-          try { plugin.off('solidity', 'compilationFinished', done) } catch (e) { /* already torn down */ }
+          try { plugin.off('solidity', 'compilationFinished', onFinished) } catch (e) { /* already torn down */ }
           if (watchdog) clearTimeout(watchdog)
           resolve()
         }
         watchdog = setTimeout(done, AUDIT_COMPILE_TIMEOUT_MS)
-        plugin.on('solidity', 'compilationFinished', done)
+        // Only this file's compile counts: with auto-compile on, another file's would end the wait early.
+        onFinished = (file?: string) => { if (file && file.replace(/^\//, '') !== targetPath.replace(/^\//, '')) return; done() }
+        plugin.on('solidity', 'compilationFinished', onFinished)
         Promise.resolve(plugin.call('solidity', 'compile', targetPath, { viaIR: true })).catch(done)
       })
 

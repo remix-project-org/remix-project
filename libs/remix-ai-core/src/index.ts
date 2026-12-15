@@ -20,7 +20,7 @@ import { IndexedDBChatHistoryBackend } from './storage/indexedDBBackend'
 import { WeightedToolSelector, IChatMessage } from './services/weightedToolSelector'
 import { remixAILogger, setRemixAILoggingEnabled, isRemixAILoggingEnabled } from './helpers/logger'
 import { generateStructured } from './helpers/structuredOutput'
-import { enumerateSelectableChecklistPaths, collectChecklistLeaves, isChecklistLeaf, buildAuditTaxonomy, renderTaxonomyBlock, parseLooseJson, normalizeChecklistPath, filterAuditMatches } from './helpers/auditTaxonomy'
+import { enumerateSelectableChecklistPaths, collectChecklistLeaves, isChecklistLeaf, buildAuditTaxonomy, renderTaxonomyBlock, parseLooseJson, normalizeChecklistPath, filterAuditMatches, AUDIT_MAX_MATCHES } from './helpers/auditTaxonomy'
 import { buildAuditMatchSchema, buildAuditMatchPrompt, trimSkeleton } from './helpers/auditMatchSchema'
 import { modelSupportsCodeGeneration, modelSupportsToolCalling, isAutoModelId, isCheapModel, modelVendor, MODEL_SECTIONS } from './types/models'
 import { SecurityCheckSchema, GeneratedFileSchema, GeneratedProjectSchema, WorkspaceEditSchema } from './types/schemas'
@@ -39,7 +39,7 @@ export {
   remixAILogger, setRemixAILoggingEnabled, isRemixAILoggingEnabled,
   generateStructured, SecurityCheckSchema, GeneratedFileSchema, GeneratedProjectSchema, WorkspaceEditSchema,
   enumerateSelectableChecklistPaths, collectChecklistLeaves, isChecklistLeaf, buildAuditTaxonomy,
-  renderTaxonomyBlock, parseLooseJson, normalizeChecklistPath, filterAuditMatches,
+  renderTaxonomyBlock, parseLooseJson, normalizeChecklistPath, filterAuditMatches, AUDIT_MAX_MATCHES,
   buildAuditMatchSchema, buildAuditMatchPrompt, trimSkeleton, ContractSkeletonExtractor,
   modelSupportsCodeGeneration, modelSupportsToolCalling, isAutoModelId, isCheapModel, modelVendor, MODEL_SECTIONS
 }

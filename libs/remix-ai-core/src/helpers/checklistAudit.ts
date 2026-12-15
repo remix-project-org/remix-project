@@ -90,8 +90,10 @@ export async function loadChecklistAuditJob(key: string, io: Pick<ChecklistAudit
   try {
     if (!(await io.exists(path))) return null
     const job = JSON.parse(await io.readFile(path))
+    // Names become file paths: a saved job may only point inside audits/ and name plain files.
+    const safeName = (c: unknown) => typeof c === 'string' && /^[^/\\]+$/.test(c) && c !== '.' && c !== '..'
     const valid = job?.contract === match[1] && job?.run === match[2] && typeof job.file === 'string' &&
-      typeof job.checklistDir === 'string' && Array.isArray(job.checklists) && job.checklists.every((c: unknown) => typeof c === 'string')
+      typeof job.checklistDir === 'string' && /^audits\/[A-Za-z0-9_-]+$/.test(job.checklistDir) && Array.isArray(job.checklists) && job.checklists.every(safeName)
     return valid ? job : null
   } catch (e) {
     return null

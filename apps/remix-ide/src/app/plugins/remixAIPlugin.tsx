@@ -9,7 +9,7 @@ import { RemixMCPServer, createRemixMCPServer } from '@remix/remix-ai-core';
 import { AIModel, isBedrockModel, BEDROCK_API_KEY_SETTING } from '@remix/remix-ai-core';
 import { aiErrorFromException, parseAIErrorEnvelope, isInsufficientCreditsError, isProviderRefusal, type AIError } from '@remix/remix-ai-core';
 import { runLightSecurityCheck, LIGHT_SECURITY_CHECK_DEFAULT_MODEL, type LightSecurityCheckOutcome, type LightSecurityCheckMode } from '@remix/remix-ai-core';
-import { buildAuditMatchSchema, buildAuditMatchPrompt, filterAuditMatches, parseLooseJson, AUDIT_CATEGORY_MATCH_PROMPT } from '@remix/remix-ai-core';
+import { AUDIT_MAX_MATCHES, buildAuditMatchSchema, buildAuditMatchPrompt, filterAuditMatches, parseLooseJson, AUDIT_CATEGORY_MATCH_PROMPT } from '@remix/remix-ai-core';
 import type { AuditMatchRequest, AuditMatchResult } from '@remix/remix-ai-core';
 import { runChecklistAudit, loadChecklistAuditJob, jobKey, auditPasses, OPEN_ENDED_PASS, runFolder, reportPath, summaryPath, HARNESS_ACTION_PREFIX, ContractSkeletonExtractor, runSlitherScan, AUDIT_PASS_PROMPT, AUDIT_SUMMARY_PROMPT, AUDIT_AUDIENCE_PROMPT } from '@remix/remix-ai-core';
 import type { ChecklistAuditJob, ChecklistAuditResult } from '@remix/remix-ai-core';
@@ -828,7 +828,7 @@ export class RemixAIPlugin extends Plugin {
       if (allowedPaths.length === 0) throw new Error('No audit categories supplied')
       if (!request?.contract?.skeleton?.trim()) throw new Error('No contract source to analyse')
 
-      const maxMatches = Math.min(Math.max(request.maxMatches ?? 25, 1), 25)
+      const maxMatches = Math.min(Math.max(request.maxMatches ?? AUDIT_MAX_MATCHES, 1), AUDIT_MAX_MATCHES)
       const { system, human } = buildAuditMatchPrompt({ ...request, maxMatches })
       this.traceRouteDecision('audit_category_match', { paths: allowedPaths.length })
 

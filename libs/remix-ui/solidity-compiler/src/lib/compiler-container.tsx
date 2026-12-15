@@ -542,6 +542,8 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
         ;(api as any).call('notification', 'toast', `Compiler setup skipped: ${e?.message || e}`)
       }
     }
+    // Once the panel is gone its state is stale: plugin compiles then go without the panel steps.
+    return () => { api.beforeCompile = undefined }
   })
 
   const startAudit = async (auditType: 'security' | 'gas') => {
