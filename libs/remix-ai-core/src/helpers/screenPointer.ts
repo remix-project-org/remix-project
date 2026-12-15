@@ -112,6 +112,15 @@ function place(container: HTMLElement, step: PointerStep, label: string | null):
   cap.style.top = `${Math.max(8, Math.min(topPx, vh - ch - 8))}px`
 }
 
+/** True when something else (a dialog, a popup) sits on top of the element's centre. */
+export function isCovered(el: Element): boolean {
+  const r = el.getBoundingClientRect()
+  const x = Math.min(Math.max(r.left + r.width / 2, 0), window.innerWidth - 1)
+  const y = Math.min(Math.max(r.top + r.height / 2, 0), window.innerHeight - 1)
+  const top = document.elementFromPoint(x, y)
+  return !!top && top !== el && !el.contains(top) && !top.contains(el)
+}
+
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 /** Wait until the time is up, another call takes over, or the user presses Escape. */

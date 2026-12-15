@@ -198,11 +198,10 @@ export const DebuggerApiMixin = (Base) => class extends Base {
     if (provider) this._web3 = provider
     else this._web3 = await this.getDebugProvider()
     init.extendProvider(this._web3)
-    if (this.onDebugRequestedListener) {
-      this.onDebugRequestedListener(hash, this._web3).then((debuggerBackend: Debugger) => {
-        this.debuggerBackend = debuggerBackend
-      })
-    }
+    // The panel registers this listener when it is rendered; without it nothing would start
+    if (!this.onDebugRequestedListener) throw new Error('The Debugger panel is not open, so no debug session was started.')
+    const debuggerBackend: Debugger = await this.onDebugRequestedListener(hash, this._web3)
+    this.debuggerBackend = debuggerBackend
   }
 
   onActivation () {

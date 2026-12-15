@@ -7,7 +7,7 @@ import { screenshotBuffer, screenshotMarker } from '../../inferencers/deepagent/
 import { screenshotConsent } from '../../inferencers/deepagent/screenshotConsent'
 import { captureElementPng, defaultCaptureTarget, findOpenOverlay, annotatePngWithMarks, ElementMark, thumbnailDataUrl, previewDataUrl, downscaleDataUrl, MODEL_MAX_EDGE } from '../../helpers/domCapture'
 import remixUiMap from '../context/remixUiMap.json'
-import { pointAt, clearPointer, isShown, PointerStep } from '../../helpers/screenPointer'
+import { pointAt, clearPointer, isShown, isCovered, PointerStep } from '../../helpers/screenPointer'
 
 /**
  * Lets the assistant see and drive the Remix IDE surface the user is looking at.
@@ -1100,6 +1100,11 @@ export class ShowOnScreenHandler extends BaseToolHandler {
       if (el && isUserOnly(el)) el = null
       if (!el || !isShown(el)) {
         missing.push(what + (el ? ' (not visible: open its panel first, e.g. with panel)' : ' (not found)'))
+        continue
+      }
+      ;(el as HTMLElement).scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      if (isCovered(el)) {
+        missing.push(what + ' (covered by a dialog or popup: ask the user to close it)')
         continue
       }
       steps.push({ el, caption: step.caption })

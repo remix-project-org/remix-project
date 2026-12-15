@@ -170,10 +170,13 @@
       "openWith": "menuicons.select('debugger')",
       "elements": [
         { "label": "Transaction hash input", "dataId": "debuggerTransactionInput" },
-        { "label": "Start debugging", "dataId": "debuggerTransactionStartButton" },
+        { "label": "Start debugging", "dataId": "debuggerTransactionStartButton", "description": "While a session runs the same data-id is the Stop debugging button." },
         { "label": "Call trace", "dataId": "callTraceHeader", "shownWhen": "a debug session is running" },
+        { "label": "Selected call in the call trace", "dataId": "callTraceSelectedRow", "description": "Other rows are callTraceRow-<scopeId>.", "children": ["callTraceJumpInto", "callTraceJumpEnd", "callTraceJumpOver", "callTraceJumpOut"], "shownWhen": "a debug session is running; Jump Out only on the selected call. Buttons on other rows carry the row's suffix, e.g. callTraceJumpInto-<scopeId>" },
+        { "label": "Step controls (editor bottom bar)", "dataId": "debugStepControls", "description": "Back over, back into, into, over, previous/next breakpoint, and Jump to revert, under the code being stepped through.", "children": ["btnStepBackward", "btnStepBack", "btnStepInto", "btnStepForward", "btnJumpPreviousBreakpoint", "btnJumpNextBreakpoint", "btnJumpToRevert"], "shownWhen": "a debug session is running; btnJumpToRevert only when the transaction reverted" },
+        { "label": "Execution trace (terminal)", "dataId": "execTraceRow-<scopeId>", "description": "The selected call's steps, in the terminal panel. Each row has execTraceJumpInto-, execTraceJumpEnd-, execTraceJumpOver-, execTraceJumpOut-<scopeId>.", "shownWhen": "a call is selected in the call trace and the terminal is open" },
         { "label": "Local variables", "dataId": "stateLocalsContent", "shownWhen": "a debug session is running and execution is inside a function" },
-        { "label": "Transaction summary fields", "dataId": "txStatus", "children": ["txFrom", "txTo", "txFunction", "txGasUsed", "txGasPrice", "txFee", "txNonce", "txBlock", "txIndex", "txTimestamp", "txDetails"], "shownWhen": "a debug session is running; the step controls then also appear in the editor, next to the code" }
+        { "label": "Transaction summary fields", "dataId": "txStatus", "children": ["txFrom", "txTo", "txFunction", "txGasUsed", "txGasPrice", "txFee", "txNonce", "txBlock", "txIndex", "txTimestamp", "txDetails"], "shownWhen": "a debug session is running" }
       ]
     },
     {
