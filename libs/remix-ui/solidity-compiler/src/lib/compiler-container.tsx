@@ -76,6 +76,9 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
   const [disableCompileButton, setDisableCompileButton] = useState<boolean>(false)
   const compileIcon = useRef(null)
   const promptMessageInput = useRef(null)
+  // tracks the version being loaded synchronously, so the e2e "compilerloaded"
+  // marker reflects the right version without relying on a (possibly stale) state closure
+  const loadingVersionRef = useRef<string | null>(null)
   const [foundryCompilation, setFoundryCompilation] = useState(false)
   const [hhCompilation, sethhCompilation] = useState(false)
   const [truffleCompilation, setTruffleCompilation] = useState(false)
@@ -360,9 +363,13 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
         const pragma = pragmaStr.substring(0, pragmaStr.length - 1)
         const releasedVersions = solJsonBinData.selectorList.filter((obj) => !obj.prerelease).map((obj) => obj.version)
         const allVersions = solJsonBinData.selectorList.map((obj) => _retrieveVersion(obj.version))
-        const currentCompilerName = _retrieveVersion(state.selectedVersion)
+        // readFile above is async, so re-read the version actually selected now rather than the
+        // (possibly stale) state closure — otherwise a background compile started under an older
+        // version clobbers a newer explicit selection that already satisfies the pragma.
+        const currentVersion = loadingVersionRef.current || state.selectedVersion
+        const currentCompilerName = _retrieveVersion(currentVersion)
         // contains only numbers part, for example '0.4.22'
-        const pureVersion = _retrieveVersion()
+        const pureVersion = _retrieveVersion(currentVersion)
         // is nightly build newer than the last release
         const isNewestNightly = currentCompilerName.includes('nightly') && semver.gt(pureVersion, releasedVersions[0])
         // checking if the selected version is in the pragma range
@@ -372,7 +379,7 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
         if (isOfficial && !isInRange && !isNewestNightly) {
           const compilerToLoad = semver.maxSatisfying(releasedVersions, pragma)
           const compilerPath = solJsonBinData.selectorList.filter((obj) => !obj.prerelease && obj.version === compilerToLoad)[0].path
-          if (state.selectedVersion !== compilerPath) {
+          if (currentVersion !== compilerPath) {
             // @ts-ignore
             api.call('notification', 'toast', intl.formatMessage({ id: 'solidity.toastMessage' }, { version: _retrieveVersion(compilerPath) }))
             const loaded = new Promise<void>((resolve) => {
@@ -455,19 +462,28 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
     const isDisabled = !compiledFileName || (compiledFileName && !isSolFileSelected(compiledFileName))
 
     setDisableCompileButton(isDisabled)
-
-    // just for e2e
-    // eslint-disable-next-line no-case-declarations
-    const elements = document.querySelectorAll('[data-id="compilerloaded"]')
-    // remove elements
-    for (let i = 0; i < elements.length; i++) {
-      elements[i].remove()
-    }
-    const loadedElement = document.createElement('span')
-    loadedElement.setAttribute('data-id', 'compilerloaded')
-    loadedElement.setAttribute('data-version', state.selectedVersion)
-    document.body.appendChild(loadedElement)
+    // The e2e "compilerloaded" marker is stamped from a dedicated compiler-event listener
+    // (see the effect below), not here, so it survives React render batching.
   }
+
+  // Stamp the e2e "compilerloaded" marker straight from the compiler event instead of the
+  // mode-keyed effect above. With autoCompile on, a pending pragma-version override can make
+  // loadingCompiler → compilerLoaded → startingCompilation all dispatch within a single React
+  // tick; render batching then collapses them so the mode-keyed effect never observes
+  // 'compilerLoaded' and the marker is dropped. A direct listener fires synchronously on every
+  // load, independent of React's render cycle.
+  useEffect(() => {
+    const stampCompilerLoadedMarker = () => {
+      document.querySelectorAll('[data-id="compilerloaded"]').forEach((el) => el.remove())
+      const loadedElement = document.createElement('span')
+      loadedElement.setAttribute('data-id', 'compilerloaded')
+      loadedElement.setAttribute('data-version', loadingVersionRef.current || state.selectedVersion)
+      document.body.appendChild(loadedElement)
+    }
+    compileTabLogic.compiler.event.register('compilerLoaded', stampCompilerLoadedMarker)
+    return () => compileTabLogic.compiler.event.unregister('compilerLoaded', stampCompilerLoadedMarker)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const compilationFinished = (success: boolean) => {
     setCompiling(false)
@@ -640,6 +656,12 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
         return console.log('loading ' + selectedVersion + ' not allowed, version should start with "soljson"')
       }
     }
+
+    // record the version identity being loaded (matches what state.selectedVersion
+    // becomes, e.g. 'builtin') so compilerLoaded() can stamp the e2e marker reliably,
+    // independent of React state/closure timing — capture before the builtin→default
+    // swap below so the marker keeps the logical selection ('builtin'), not its URL target
+    loadingVersionRef.current = selectedVersion
 
     // Workers cannot load js on "file:"-URLs and we get a
     // "Uncaught RangeError: Maximum call stack size exceeded" error on Chromium,

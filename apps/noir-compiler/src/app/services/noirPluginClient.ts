@@ -4,7 +4,7 @@ import EventManager from 'events'
 import { DEFAULT_TOML_CONFIG } from '../actions/constants'
 import NoirParser from './noirParser'
 import { extractNameFromKey } from '@remix-ui/helper'
-import { endpointUrls } from '@remix-endpoints-helper'
+import { endpointUrls, initEndpoints } from '@remix-endpoints-helper'
 import axios from 'axios'
 import JSZip from 'jszip'
 import { VerifierInputs } from '../types'
@@ -43,7 +43,11 @@ export class NoirPluginClient extends PluginClient {
     this.setupWebSocketEvents()
   }
 
-  setupWebSocketEvents(): void {
+  async setupWebSocketEvents(): Promise<void> {
+    // The plugin handshake is established at import time, so onActivation can fire
+    // before main.tsx's endpoint discovery resolves. Await it here (deduped) so we
+    // never connect to the production default when a deployed/sandbox URL applies.
+    await initEndpoints()
     this.ws = new WebSocket(endpointUrls.noirWebSocket)
     this.ws.onopen = () => {
     }

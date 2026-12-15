@@ -12,6 +12,10 @@ test.describe.serial('Circom hashchecker: trusted setup, zk dapp button, and zkV
   let poolSessionId: string | null = null
 
   test.beforeAll(async ({ browser }) => {
+    // describe.configure({ timeout }) only sets the per-test timeout, not hook timeouts.
+    // This setup (IDE load, sign-in, AI config, template workspace, circom compile, panel)
+    // far exceeds Playwright's default 30s hook budget, so raise it for this hook.
+    test.setTimeout(300_000)
     page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
     terminalJournal = page.locator('[data-id="terminalJournal"]')
 
@@ -230,14 +234,11 @@ test.describe.serial('Circom hashchecker: trusted setup, zk dapp button, and zkV
     await page.locator('[data-id="zkVerificationMethodModal-modal-footer-ok-react"]').click()
     await expect(modal).toHaveCount(0)
 
-    const userBubbles = page.locator('[data-id="ai-user-chat-bubble"].bubble-user')
+    // User and assistant turns share data-id="ai-user-chat-bubble", told apart by
+    // the bubble-user class. The verbose piped QuickDapp prompt is not surfaced as a
+    // persistent user turn (the chat shows a short title + the assistant reply), so
+    // assert on the assistant's reply — that's the user-facing behavior under test.
     const assistantBubbles = page.locator('[data-id="ai-user-chat-bubble"]:not(.bubble-user)')
-
-    const firstUserBubble = userBubbles.first()
-    await expect(firstUserBubble).toBeVisible({ timeout: 15_000 })
-    await expect(firstUserBubble).toContainText('Location')
-    await expect(firstUserBubble).toContainText('Wallet Connection')
-    await expect(firstUserBubble).toContainText('Design')
 
     // --- RemixAI's reply should ask for location, description, and design ---
     // The reply is a live LLM call, so its exact phrasing isn't deterministic

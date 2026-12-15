@@ -92,7 +92,9 @@ module.exports = {
       .addFile('Untitled9.sol', sources[8]['Untitled9.sol'])
       .clickLaunchIcon('solidity')
       .setSolidityCompilerVersion('soljson-v0.8.20+commit.a1b79de6.js')
-      .click('[data-id="compilerContainerCompileBtn"]')
+      // autoCompile (enabled in init) recompiles on the version switch, so no explicit compile
+      // click is needed; clicking here races with that in-flight compile while the button is still
+      // disabled.
       .clickLaunchIcon('filePanel')
       .expandAllFolders()
       // Manually expand .deps folder structure
