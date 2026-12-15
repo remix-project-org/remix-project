@@ -4,6 +4,7 @@ import { AiAssistantType } from '../types/componentTypes'
 import { MatomoEvent } from '@remix-api';
 import { Features } from '@remix-api';
 import { useAuth } from '@remix-ui/app'
+import { AppContext } from '@remix-ui/app'
 import { TrackingContext } from '@remix-ide/tracking'
 import { CustomTooltip } from '@remix-ui/helper'
 import { AIModel } from '@remix/remix-ai-core'
@@ -147,6 +148,8 @@ export const PromptArea: React.FC<PromptAreaProps> = ({
   const trackMatomoEvent = <T extends MatomoEvent = MatomoEvent>(event: T) => {
     baseTrackEvent?.<T>(event)
   }
+  const appContext = useContext(AppContext)
+  const isMaintenanceMode = appContext?.appConfig?.['system.maintenance_mode'] === true
   const { features } = useAuth()
   // Single source of truth for "does the signed-in user have feature X".
   // Mirrors the permissions shape used across the assistant (Record or
@@ -562,16 +565,17 @@ export const PromptArea: React.FC<PromptAreaProps> = ({
           onUpgradeRequired={onUpgradeRequired}
           onPickPrompt={(text, categoryId, i) => {
             // Track which canned prompt was picked by category + index —
-            // never the prompt text (kept short and content-free).
-            trackMatomoEvent({ category: 'ai', action: 'remixAI', name: 'shortcut_selected', value: `${categoryId}:${i}`, isClick: true })
+            // never the prompt text (kept short and content-free). The ids go
+            // in the name: Matomo stores a string event value as 0.
+            trackMatomoEvent({ category: 'ai', action: 'remixAI', name: `shortcut_selected:${categoryId}:${i}`, isClick: true })
             handleShortcutSelect(text)
           }}
           onRunCommand={(cmd) => {
-            trackMatomoEvent({ category: 'ai', action: 'remixAI', name: 'tool_selected', value: cmd.name, isClick: true })
+            trackMatomoEvent({ category: 'ai', action: 'remixAI', name: `tool_selected:${cmd.name}`, isClick: true })
             onCommandUsed?.(cmd.name)
             cmd.action?.()
           }}
-          onOpenGroup={(id) => trackMatomoEvent({ category: 'ai', action: 'remixAI', name: 'command_category_open', value: id, isClick: true })}
+          onOpenGroup={(id) => trackMatomoEvent({ category: 'ai', action: 'remixAI', name: `command_category_open:${id}`, isClick: true })}
           onClose={() => setMenuOpen(false)}
           onOpenSettings={handleOpenSettings}
           attach={onAddFiles ? {
@@ -665,13 +669,13 @@ export const PromptArea: React.FC<PromptAreaProps> = ({
           id="remix-ai-prompt-input"
           data-id="remix-ai-prompt-input"
           value={input}
-          disabled={isStreaming || !composerReady}
+          disabled={isStreaming || !composerReady || isMaintenanceMode}
           onChange={e => {
             setInput(e.target.value)
           }}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
-          placeholder={placeholderText}
+          placeholder={isMaintenanceMode ? "RemixAI chat is not available while Remix is in maintenance mode." : placeholderText}
         />
         {activeCommandHint && (
           <div className="ai-composer-hint" data-id="command-hint">
@@ -703,6 +707,7 @@ export const PromptArea: React.FC<PromptAreaProps> = ({
               aria-label="Attach, prompts and commands"
               aria-expanded={menuOpen}
               title="Attach, prompts and commands"
+              disabled={isMaintenanceMode}
               onClick={() => {
                 // One composer menu at a time: opening "+" closes the model menu
                 if (!menuOpen) setShowModelSelector?.(false)
@@ -726,6 +731,7 @@ export const PromptArea: React.FC<PromptAreaProps> = ({
                   className={`ai-model-btn ${showModelSelector ? 'on' : ''}`}
                   data-assist-btn="assistant-selector-btn"
                   data-id="ai-model-selector-btn"
+                  disabled={isMaintenanceMode}
                   ref={modelBtnRef}
                 >
                   {selectedModel && (
@@ -750,6 +756,7 @@ export const PromptArea: React.FC<PromptAreaProps> = ({
               handleCancel={stopRequest}
               showSignIn={needsSignIn}
               onSignIn={onSignIn}
+              maintenanceMode={isMaintenanceMode}
             />
           </div>
         </div>

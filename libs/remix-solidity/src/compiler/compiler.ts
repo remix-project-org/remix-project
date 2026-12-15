@@ -20,6 +20,32 @@ function isCompilerDebugEnabled(): boolean {
   }
 }
 
+function isSolOrYulPath(path: string): boolean {
+  return path.endsWith('.sol') || path.endsWith('.yul')
+}
+
+function hasDotSegment(path: string): boolean {
+  return path.split('/').some(segment => segment.startsWith('.'))
+}
+
+// Origins that ship the official Solidity WASM binaries. Compilers loaded
+// from these hosts use the standard ES worker with full import-callback support.
+// Any other origin goes through the sandboxed iframe worker.
+const TRUSTED_COMPILER_ORIGINS = new Set([
+  'https://binaries.soliditylang.org',
+])
+
+function needsSandbox(url: string): boolean {
+  try {
+    const urlOrigin = new URL(url).origin
+    const pageOrigin = typeof window !== 'undefined' ? window.location.origin : ''
+    if (urlOrigin === pageOrigin) return false
+    return !TRUSTED_COMPILER_ORIGINS.has(urlOrigin)
+  } catch {
+    return false
+  }
+}
+
 /*
   trigger compilationFinished, compilerLoaded, compilationStarted, compilationDuration
 */
@@ -27,7 +53,7 @@ export class Compiler {
   event
   state: CompilerState
   handleImportCall
-  workerHandler: EsWebWorkerHandlerInterface
+  private workerHandlerIsSandboxed = false
   constructor(handleImportCall?: (fileurl: string, cb) => void) {
     this.event = new EventManager()
     this.handleImportCall = handleImportCall
@@ -53,8 +79,6 @@ export class Compiler {
       }
     }
 
-    this.loadWorkerHandler()
-
     this.event.register('compilationFinished', (success: boolean, data: CompilationResult, source: SourceWithTarget, input: string, version: string) => {
       if (success && this.state.compilationStartTime) {
         this.event.trigger('compilationDuration', [(new Date().getTime()) - this.state.compilationStartTime])
@@ -76,12 +100,17 @@ export class Compiler {
     if (key === 'runs') this.state['runs'] = parseInt(value)
   }
 
-  async loadWorkerHandler() {
-    if (this.workerHandler) return
+  private async resolveWorkerHandler(useSandbox: boolean): Promise<EsWebWorkerHandlerInterface | null> {
     if (typeof (window) !== 'undefined' && Worker) {
-      const ESWebWorker = await import('../lib/es-web-worker/es-web-worker-handler')
-      this.workerHandler = new ESWebWorker.default()
+      if (useSandbox) {
+        const { SandboxedWorkerHandler } = await import('../lib/sandboxed-worker/sandboxed-worker-handler')
+        return new SandboxedWorkerHandler()
+      } else {
+        const ESWebWorker = await import('../lib/es-web-worker/es-web-worker-handler')
+        return new ESWebWorker.default()
+      }
     }
+    return null
   }
 
   /**
@@ -97,7 +126,7 @@ export class Compiler {
     this.gatherImports(files, missingInputs, (error, input) => {
       if (error) {
         this.state.lastCompilationResult = null
-        this.event.trigger('compilationFinished', [false, { error: { formattedMessage: error, severity: 'error' } }, files, input, this.state.currentVersion])
+        this.event.trigger('compilationFinished', [false, { error: { formattedMessage: error.message || error, severity: 'error' } }, files, input, this.state.currentVersion])
       } else if (this.state.compileJSON && input) { this.state.compileJSON(input, timeStamp) }
     })
   }
@@ -257,8 +286,9 @@ export class Compiler {
       this.state.worker = null
     }
     if (usingWorker) {
-      this.loadWorkerHandler().then(() => {
-        this.loadWorker(url)
+      const useSandbox = needsSandbox(url)
+      this.resolveWorkerHandler(useSandbox).then((handler) => {
+        if (handler) this.loadWorker(url, handler, useSandbox)
       })
     } else {
       this.loadInternal(url)
@@ -296,9 +326,9 @@ export class Compiler {
    * @param url URL to load compiler from
    */
 
-  loadWorker(url: string): void {
-
-    this.state.worker = this.workerHandler.getWorker()
+  loadWorker(url: string, handler: EsWebWorkerHandlerInterface, isSandboxed: boolean): void {
+    this.workerHandlerIsSandboxed = isSandboxed
+    this.state.worker = handler.getWorker()
     const jobs: Record<'sources', SourceWithTarget>[] = []
 
     this.state.worker.addEventListener('message', (msg: Record<'data', MessageFromWorker>) => {
@@ -384,6 +414,15 @@ export class Compiler {
     while (importHints.length > 0) {
       const m: string = importHints.pop() as string
       if (m && m in files) continue
+      // Block non-.sol/.yul extensions unconditionally; block dotfolder segments
+      // only for sandboxed compilers (untrusted compiler exfiltration guard).
+      // Either way, call cb with an error so compilation fails rather than
+      // looping: without an error, missingInputs still contains m and
+      // onCompilationFinished would re-trigger internalCompile indefinitely.
+      if (!isSolOrYulPath(m) || (this.workerHandlerIsSandboxed && hasDotSegment(m))) {
+        if (cb) cb(new Error(`cannot import "${m}": path rejected`))
+        return
+      }
 
       if (this.handleImportCall) {
         this.handleImportCall(m, (err, content: string) => {

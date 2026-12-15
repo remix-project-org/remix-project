@@ -18,6 +18,8 @@ interface PromptDefaultProps {
   // actually need to take.
   showSignIn?: boolean
   onSignIn?: () => void
+  // When true all interactive buttons are disabled with a maintenance tooltip.
+  maintenanceMode?: boolean
 }
 
 export function PromptDefault(props: PromptDefaultProps) {
@@ -37,6 +39,23 @@ export function PromptDefault(props: PromptDefaultProps) {
   }
 
   if (props.showSignIn) {
+    if (props.maintenanceMode) {
+      return (
+        <CustomTooltip placement="top" tooltipText="Logins are at the moment not available as Remix is in maintenance mode, we are expecting to be fully operational in a few minutes." tooltipId="signInPromptTooltip">
+          <span>
+            <button
+              type="button"
+              className="ai-send-btn ai-signin-btn"
+              data-id="aiPromptSignInButton"
+              disabled
+            >
+              <i className="fas fa-arrow-right-to-bracket"></i>
+              <span>Sign in</span>
+            </button>
+          </span>
+        </CustomTooltip>
+      )
+    }
     return (
       <CustomTooltip placement="top" tooltipText="Sign in to chat with RemixAI" tooltipId="signInPromptTooltip">
         <button

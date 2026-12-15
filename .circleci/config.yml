@@ -37,6 +37,9 @@ parameters:
   run_deploy_beta:
     type: boolean
     default: false
+  run_deploy_live:
+    type: boolean
+    default: false
   run_playwright_tests:
     type: boolean
     default: false
@@ -47,6 +50,9 @@ parameters:
     type: enum
     enum: ["chromium", "firefox", "webkit"]
     default: "chromium"
+  playwright_parallelism:
+    type: integer
+    default: 4
 
   # Resource sizing
   resource_class:
@@ -289,7 +295,7 @@ jobs:
       - run: yarn nx graph --file=./projects.json
       - run:
           name: Remix Libs Linting
-          command: node ./apps/remix-ide/ci/lint-targets.js
+          command: NX_NO_CLOUD=true NX_DAEMON=false node ./apps/remix-ide/ci/lint-targets.js
 
   remix-libs:
     docker:
@@ -303,7 +309,7 @@ jobs:
             - v1-deps-{{ checksum "yarn.lock" }}
       - run: yarn --version
       - run: yarn
-      - run: yarn build:libs
+      - run: NX_NO_CLOUD=true NX_DAEMON=false yarn build:libs
       - run: cd dist/libs/remix-tests && yarn
       - run: cd dist/libs/remix-tests && yarn add @remix-project/remix-url-resolver ../../libs/remix-url-resolver
       - run: cd dist/libs/remix-tests && yarn add @remix-project/remix-lib ../../libs/remix-lib
@@ -311,7 +317,7 @@ jobs:
       - run: cd dist/libs/remix-tests && yarn add @remix-project/remix-simulator ../../libs/remix-simulator
       - run: cd dist/libs/remix-tests && ./bin/remix-tests ./../../../libs/remix-tests/tests/examples_0/assert_ok_test.sol
       - run: node dist/libs/remix-tests/bin/remix-tests ./libs/remix-tests/tests/examples_0/assert_ok_test.sol
-      - run: yarn run test:libs
+      - run: NX_NO_CLOUD=true NX_DAEMON=false yarn run test:libs
 
   check-flaky-or-pr-tests:
     docker:
@@ -645,6 +651,11 @@ jobs:
       - image: cimg/node:24.3.0-browsers
     resource_class: << pipeline.parameters.resource_class >>
     working_directory: ~/remix-project
+    parameters:
+      parallelism:
+        type: integer
+        default: 4
+    parallelism: << parameters.parallelism >>
     steps:
       - checkout
       - attach_workspace:
@@ -847,6 +858,7 @@ workflows:
       - playwright-tests:
           requires:
             - build
+          parallelism: << pipeline.parameters.playwright_parallelism >>
       - tests-passed:
           requires:
             - lint
@@ -931,6 +943,16 @@ workflows:
     jobs:
       - deploy-build:
           script: "beta"
+  
+  deploy_live:
+    when: << pipeline.parameters.run_deploy_live >>
+    jobs:
+      - deploy-build:
+          name: deploy-live
+          script: "live"
+          filters:
+            branches:
+              only: remix_live
 
   playwright_tests:
     when: << pipeline.parameters.run_playwright_tests >>
@@ -939,3 +961,4 @@ workflows:
       - playwright-tests:
           requires:
             - build
+          parallelism: << pipeline.parameters.playwright_parallelism >>

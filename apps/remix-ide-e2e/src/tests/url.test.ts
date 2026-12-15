@@ -357,7 +357,17 @@ module.exports = {
   'Should load using compiler from link passed in remix URL #group3': function (browser: NightwatchBrowser) {
     browser
       .url('http://127.0.0.1:8080/#version=https://binaries.soliditylang.org/wasm/soljson-v0.8.30+commit.73712a01.js&optimize=false')
-      .refreshPage()
+      .refresh()
+      .hideToolTips()
+      // Wait for the app to be ready, but skip compilerloaded — it won't fire until after
+      // the security modal is dismissed (the modal blocks the URL-based compiler from loading).
+      .waitForElementPresent({ selector: "//span[@data-id='typesloaded']", locateStrategy: 'xpath', timeout: 60000 })
+      .waitForElementPresent({ selector: "//span[@data-id='editorloaded']", locateStrategy: 'xpath', timeout: 60000 })
+      .waitForElementPresent({ selector: "//span[@data-id='workspaceloaded']", locateStrategy: 'xpath', timeout: 100000 })
+      .waitForElementPresent({ selector: "//span[@data-id='apploaded']", locateStrategy: 'xpath', timeout: 60000 })
+      .waitForElementVisible('*[data-id="workspacesModalDialog-modal-footer-ok-react"]', 60000)
+      .modalFooterOKClick('workspacesModalDialog')
+      .waitForCompilerLoaded()
       .clickLaunchIcon('solidity')
       .click('*[data-id="scConfigExpander"]')
       .waitForElementVisible({
@@ -399,6 +409,15 @@ module.exports = {
       .waitForElementVisible('*[data-shared="tooltipPopup"]')
       .waitForElementContainsText('*[data-shared="tooltipPopup"]', 'initiating fileManager and calling "open" ...')
       .waitForElementContainsText('*[data-shared="tooltipPopup"]', 'initiating terminal and calling "log" ...')
+  },
+
+  'Should block disallowed URL call and produce no toast #group3': function (browser: NightwatchBrowser) {
+    browser
+      .url('http://127.0.0.1:8080?call=scriptRunnerBridge//execute//console.log(1)')
+      .refreshPage()
+      .waitForElementVisible('[data-id="remixIDE"]', 15000)
+      .pause(2000)
+      .assert.not.elementPresent('*[data-shared="tooltipPopup"]')
   },
 
   'Import Github folder from URL params #group4': function (browser: NightwatchBrowser) {

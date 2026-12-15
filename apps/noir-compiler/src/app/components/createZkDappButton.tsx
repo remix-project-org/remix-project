@@ -5,11 +5,7 @@ import { CustomTooltip } from '@remix-ui/helper'
 import { ZkVerificationMethodResult } from '@remix-ui/quick-dapp-v2'
 import { buildCreateNoirZkDappPrompt, QuickDappNoirPromptContext } from '@remix/remix-ai-core/quick-dapp-noir-prompts'
 import isElectron from 'is-electron'
-
-// @ts-ignore - injected via webpack.DefinePlugin, same globals noirPluginClient.ts already relies on
-declare const BASE_URL: string
-// @ts-ignore
-declare const WS_URL: string
+import { endpointUrls } from '@remix-endpoints-helper'
 
 export function CreateZkDappButton() {
   const noirApp = useContext(NoirAppContext)
@@ -59,8 +55,8 @@ export function CreateZkDappButton() {
         proverTomlPath,
         programJsonPath: `${buildPath}/program.json`,
         verifierContractPath: `${contractsPath}/Verifier.sol`,
-        backendUrl: BASE_URL,
-        wsUrl: WS_URL,
+        backendUrl: endpointUrls.noir,
+        wsUrl: endpointUrls.noirWebSocket,
         onChainVerifier: result.onChainVerifier
       }
 

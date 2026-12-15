@@ -587,6 +587,7 @@ export class RemixAIPlugin extends Plugin {
         remixAILogger.error('[RemixAI Plugin] Failed to initialize DeepAgent:', error)
         this.deepAgentEnabled = false
         this.deepAgentInferencer = null
+        this.deepAgentManager.markBuildFailed()
         this.traceDeepAgentLifecycle('onActivation:initFailed', 'caught error during DeepAgentInferencer construction/initialize', {
           errorMessage: (error as any)?.message,
           errorStack: ((error as any)?.stack || '').split('\n').slice(0, 8).join('\n')
@@ -663,6 +664,24 @@ export class RemixAIPlugin extends Plugin {
   private getSelectedModelRequiredFeature(): string | undefined {
     const feature = this.selectedModel?.requiredFeature
     return feature && feature.length > 0 ? feature : undefined
+  }
+
+  /**
+   * `/solcoder` (the remote chat route) only serves openai / mistralai /
+   * anthropic. Anything else (openrouter, bedrock, ollama) comes back as
+   * PROVIDER_NOT_SPECIFIED, which tells the user nothing, so fail with the
+   * real reason instead: the agent that serves these models is not running.
+   */
+  private remoteRouteServes(provider: string | undefined): boolean {
+    return provider === 'openai' || provider === 'mistralai' || provider === 'anthropic'
+  }
+
+  private assertRemoteRouteServes(params: IParams): void {
+    const provider = params?.provider ?? this.selectedModel?.provider
+    if (this.remoteRouteServes(provider)) return
+    const error: any = new Error('The AI agent could not start. Please try again, or reload Remix if it keeps happening.')
+    error.aiError = { code: 'AGENT_UNAVAILABLE', message: error.message, status: 0, details: { provider, model: this.selectedModelId } }
+    throw error
   }
 
   private async withAssistantGate<T>(feature: string | undefined, run: () => Promise<T>): Promise<T | null> {
@@ -834,6 +853,7 @@ export class RemixAIPlugin extends Plugin {
               source: 'structured' as const
             }
           } catch (e) {
+            if (!this.remoteRouteServes(this.selectedModel?.provider)) throw e
             remixAILogger.warn('[RemixAI Plugin] structured audit_category_match failed, falling back to a free-form reply', e)
           }
         }
@@ -904,6 +924,9 @@ export class RemixAIPlugin extends Plugin {
       let newPrompt = await this.codeExpAgent.chatCommand(prompt)
       // add workspace context
       newPrompt = !this.workspaceAgent.ctxFiles ? newPrompt : "Using the following context: ```\n" + this.workspaceAgent.ctxFiles + "```\n\n" + newPrompt
+      // Retry an agent build that failed earlier before picking a route, so a
+      // transient failure doesn't strand the session on the remote route.
+      if (!(this.mcpEnabled && this.mcpInferencer)) await this.deepAgentManager.ensureReady()
       // Single source of truth for which backend handled this turn.
       // `/solcoder` = simple chat, `/langchain` = DeepAgent (multi-POST),
       // `mcp` = MCP-enriched solcoder. Without this it's nearly impossible
@@ -976,6 +999,7 @@ export class RemixAIPlugin extends Plugin {
         // rather than throwing on a null.
         if (!this.deepAgentInferencer) {
           remixAILogger.warn('[answer][route-flow] deepAgent unavailable after awaitReady — falling back to remote')
+          this.assertRemoteRouteServes(params)
           return await this.remoteInferencer.answer(newPrompt, params)
         }
         remixAILogger.log('[answer][route-flow] dispatch=deepagent.answer')
@@ -985,6 +1009,7 @@ export class RemixAIPlugin extends Plugin {
         return await this.mcpInferencer.answer(prompt, params)
       } else {
         remixAILogger.log('[answer][route-flow] dispatch=remote.answer')
+        this.assertRemoteRouteServes(params)
         return await this.remoteInferencer.answer(newPrompt, params)
       }
     })

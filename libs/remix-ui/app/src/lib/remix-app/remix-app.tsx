@@ -7,6 +7,7 @@ import MatomoDialog from './components/modals/matomo'
 import ManagePreferencesDialog from './components/modals/managePreferences'
 import { OriginWarning } from './components/modals/origin-warning'
 import { NudgeBanner } from './components/modals/nudge-banner'
+import { MaintenanceBanner } from './components/modals/maintenance-banner'
 import DragBar from './components/dragbar/dragbar'
 import { AppProvider } from './context/provider'
 import { AuthProvider } from './context/auth-context'
@@ -374,6 +375,7 @@ const RemixApp = (props: IRemixAppUi) => {
               <MatomoDialog hide={!appReady} managePreferencesFn={() => setShowManagePreferencesDialog(true)}></MatomoDialog>
               {showManagePreferencesDialog && <ManagePreferencesDialog></ManagePreferencesDialog>}
               <div className="d-flex flex-column col-12 vh-100" data-id="remixIdeShell">
+                <MaintenanceBanner />
                 <OriginWarning />
                 <NudgeBanner />
                 {!props.app.desktopClientMode && (

@@ -5,7 +5,8 @@ import { isHighCostModelId } from '../../../helpers/modelTiers'
 
 export const OPENROUTER_BACKSTOP_MODELS = [
   '~z-ai/glm-latest',
-  '~deepseek/deepseek-v4-flash-latest'
+  // not ~deepseek/deepseek-v4-flash-latest: that alias still serves V4 Flash 0423
+  '~deepseek/deepseek-flash-latest'
 ]
 
 /** Entries in the `models` array: the nearest sibling, then the two backstops. */
@@ -14,10 +15,14 @@ const MAX_FALLBACK_MODELS = 3
 /** Small/cheap-tier naming, matched on the OpenRouter slug. */
 const FAST_TIER_PATTERN = /flash|mini|lite|air|turbo|small|haiku|nano/i
 
-/** `z-ai/glm-5.3` → `z-ai`. Slugless ids (Bedrock, ollama) have no vendor. */
+/**
+ * `z-ai/glm-5.3` → `z-ai`, `~anthropic/claude-sonnet-latest` → `anthropic`.
+ * Slugless ids (Bedrock, ollama) have no vendor.
+ */
 function vendorOf(modelId: string): string | undefined {
-  const slashAt = modelId.indexOf('/')
-  return slashAt > 0 ? modelId.slice(0, slashAt).toLowerCase() : undefined
+  const id = modelId.startsWith('~') ? modelId.slice(1) : modelId
+  const slashAt = id.indexOf('/')
+  return slashAt > 0 ? id.slice(0, slashAt).toLowerCase() : undefined
 }
 
 function isFastTier(modelId: string): boolean {
@@ -79,23 +84,30 @@ function isRoutableFallback(candidate: AIModel, targetId: string): boolean {
 }
 
 /**
- * The OpenRouter `models` list for a selection: its closest catalogue sibling,
- * then the backstop aliases. The picked model is NOT in here — it travels in
- * the `model` field and stays the primary; this array is only the sequence
- * OpenRouter walks when that one cannot be served.
+ * The OpenRouter `models` list for a selection. The picked model is NOT in
+ * here — it travels in the `model` field and stays the primary; this array is
+ * only the sequence OpenRouter walks when that one cannot be served.
+ *
+ * A concrete pick only falls back within its own vendor. With a `models` list
+ * present OpenRouter often serves a list entry instead of `model`, so the
+ * cross-vendor backstops meant every Claude pick was answered by GLM. Auto has
+ * no vendor of its own and keeps its closest models plus the backstops.
  */
 export function openrouterFallbackModels(
   selection: Pick<ModelSelection, 'provider' | 'modelId'>,
   catalog: ReadonlyArray<AIModel> = getModelCatalog()
 ): string[] {
+  const isAuto = isAutoModelId(selection.modelId) || isOpenRouterRouterId(selection.modelId)
+  const vendor = vendorOf(selection.modelId)
+  const sameVendor = (id: string) => isAuto || (!!vendor && vendorOf(id) === vendor)
   // Dropped when the user picked a backstop itself, which frees a slot for one
   // more sibling rather than shortening the chain.
-  const backstops = OPENROUTER_BACKSTOP_MODELS.filter(id => id !== selection.modelId)
+  const backstops = OPENROUTER_BACKSTOP_MODELS.filter(id => id !== selection.modelId && sameVendor(id))
   const target = catalog.find(m => m.id === selection.modelId)
 
   const similar = target
     ? catalog
-      .filter(candidate => isRoutableFallback(candidate, target.id))
+      .filter(candidate => isRoutableFallback(candidate, target.id) && sameVendor(candidate.id))
       .map(candidate => ({ id: candidate.id, score: similarity(target, candidate), sortOrder: candidate.sortOrder }))
       // Ties break on the backend's own ordering hint, which already ranks by
       // how much we want a model used.

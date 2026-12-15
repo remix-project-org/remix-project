@@ -131,7 +131,7 @@ export const FloatingActionButton: React.FC<FloatingActionButtonProps> = ({
               }}
             >
               <i className="fas fa-shield-alt"></i>
-              <span className="fab-menu-text">Security Audit</span>
+              <span className="fab-menu-text">Full Security Audit</span>
             </button>
           </CustomTooltip>
           <CustomTooltip placement="left" tooltipText="AI-powered gas audit: analyzes your contract for gas inefficiencies and optimization opportunities">

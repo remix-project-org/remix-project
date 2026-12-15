@@ -457,7 +457,11 @@ module.exports = {
       })
       .executeScriptInTerminal('remix.exeCurrent()')
       .pause(3000)
-      .waitForElementContainsText('*[data-id="terminalJournal"]', '{"gas":"0x5752","return":"0x0000000000000000000000000000000000000000000000000000000000000000","structLogs":', 60000)
+      .waitForElementContainsText('*[data-id="terminalJournal"]', 'GAS_VALUE:', 60000)
+      .waitForElementContainsText('*[data-id="terminalJournal"]', '0x5752', 60000)
+      .waitForElementContainsText('*[data-id="terminalJournal"]', 'RETURN_VALUE:', 60000)
+      .waitForElementContainsText('*[data-id="terminalJournal"]', '0x0000000000000000000000000000000000000000000000000000000000000000', 60000)
+      .waitForElementContainsText('*[data-id="terminalJournal"]', 'STRUCTLOGS_LENGTH:', 60000)
   },
   'Should call the debugger api: debug #group4': function (browser: NightwatchBrowser) {
     let txhash
@@ -884,8 +888,11 @@ const jsGetTrace = `(async () => {
   try {
       const result = await remix.call('debugger', 'getTrace', '<txhash>')
       console.log('result ', result)
+      console.log('GAS_VALUE:', result.gas)
+      console.log('RETURN_VALUE:', result.returnValue || result.return)
+      console.log('STRUCTLOGS_LENGTH:', result.structLogs ? result.structLogs.length : 0)
   } catch (e) {
-      console.log(e.message)
+      console.log('ERROR:', e.message)
   }
 })()`
 

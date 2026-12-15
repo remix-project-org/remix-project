@@ -195,15 +195,22 @@ function generalPurposeSubagent(value: any): AIModel['generalPurposeSubagent'] {
   }
 }
 
+/** OpenRouter variants that are not chat models in their own right, e.g. `anthropic/claude-sonnet-5:batch`. */
+export function isNonChatVariantId(id: string): boolean {
+  return /:batch$/i.test(id)
+}
+
 export function parseAIModelsFromPermissions(permissions: any): AIModel[] | null {
   const raw = permissions?.ai_models
   if (!Array.isArray(raw)) return null
-  const usable = raw.filter((m: any) => m && typeof m.id === 'string' && m.id.trim() !== '')
-  if (usable.length !== raw.length) {
+  const withId = raw.filter((m: any) => m && typeof m.id === 'string' && m.id.trim() !== '')
+  if (withId.length !== raw.length) {
     remixAILogger.warn(
-      `[parseAIModelsFromPermissions] ${raw.length - usable.length} of ${raw.length} ai_models rows have no usable id and were skipped`
+      `[parseAIModelsFromPermissions] ${raw.length - withId.length} of ${raw.length} ai_models rows have no usable id and were skipped`
     )
   }
+  // Batch-only endpoints answer chat requests with "model not available".
+  const usable = withId.filter((m: any) => !isNonChatVariantId(m.id))
   const parsed: AIModel[] = usable
     .map((m: any): AIModel => ({
       id: m.id,

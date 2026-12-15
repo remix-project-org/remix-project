@@ -44,6 +44,9 @@ export {
   modelSupportsCodeGeneration, modelSupportsToolCalling, isAutoModelId, isCheapModel, modelVendor, MODEL_SECTIONS
 }
 
+// The user's bearer header for calls to Remix-hosted services (AI proxy, MCP gateway).
+export { getRemixAuthHeader } from './inferencers/auth'
+
 export type { AuditChecklistNode, AuditTaxonomyEntry, AuditMatch, AuditMatchConfidence, AuditMatchContract, AuditMatchRequest, AuditMatchResult } from './helpers/auditTaxonomy'
 export type { ByokKeyState, ModelSection } from './types/models'
 export * from './types/types'

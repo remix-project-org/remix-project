@@ -41,13 +41,13 @@ export const fileToolStrings: ToolUIStringRegistry = {
     args.pattern ? `Searching for "${args.pattern}"` : 'Searching in files...',
 
   directory_list: (args) =>
-    args.filePath ? `Listing directory ${getFileName(args.filePath)}` : 'Listing directory contents...',
+    args.filePath ? `Listing directory ${args.filePath}` : 'Listing directory contents...',
 
   list_directory: (args) =>
-    args.filePath ? `Listing directory ${getFileName(args.filePath)}` : 'Listing directory contents...',
+    args.filePath ? `Listing directory ${args.filePath}` : 'Listing directory contents...',
 
   ls: (args) =>
-    args.filePath ? `Listing ${getFileName(args.filePath)}` : 'Listing files...',
+    args.filePath ? `Listing ${args.filePath}` : 'Listing files...',
 
   get_current_file: () =>
     'Getting current file...',

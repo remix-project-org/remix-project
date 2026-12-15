@@ -139,7 +139,7 @@
   "solidity.reviewWithRemixAI": "Review with RemixAI",
   "solidity.aiCardDismiss": "Hide. The audits stay under the compile results",
   "solidity.aiCardText": "Find vulnerabilities and ways to cut gas before you deploy.",
-  "solidity.securityAudit": "Security audit",
+  "solidity.securityAudit": "Full security audit",
   "solidity.gasAudit": "Gas audit",
   "solidity.securityAuditShort": "Security",
   "solidity.gasAuditShort": "Gas",

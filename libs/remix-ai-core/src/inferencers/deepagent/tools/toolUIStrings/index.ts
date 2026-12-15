@@ -18,7 +18,10 @@ const toolStringRegistry: ToolUIStringRegistry = {
 }
 
 export function resolveToolUIString(toolName: string, toolInput?: Record<string, any>): string {
-  const args = toolInput || {}
+  const input = toolInput || {}
+  // MCP file tools and the deepagents built-ins name the path `path` or
+  // `file_path`; the label resolvers read `filePath`.
+  const args: Record<string, any> = { ...input, filePath: input.filePath ?? input.file_path ?? input.path }
 
   if (toolName === 'call_tool' && args.toolName) {
     return resolveToolUIString(args.toolName, args.arguments)

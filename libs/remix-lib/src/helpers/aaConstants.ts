@@ -16,6 +16,12 @@ export const getPimlicoBundlerURL = (chainId) => {
   return `https://api.remix.live/endpoints/pimlico/api/proxy/${chainId}`
 }
 
+// Pass as viem http() fetchOptions: the Pimlico proxy requires the Remix access token
+export const getPimlicoFetchOptions = () => {
+  const token = localStorage.getItem('remix_access_token')
+  return token ? { headers: { Authorization: `Bearer ${token}` } } : {}
+}
+
 export const aaLocalStorageKey = 'smartAccounts'
 
 // AA03: Check if this address is valid for newly added network

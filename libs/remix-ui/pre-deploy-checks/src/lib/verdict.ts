@@ -101,7 +101,8 @@ export function deriveVerdict ({ state, findings, toggles, runningStep }: Verdic
       medium: current.filter((f) => !f.ignored && f.severity === 'medium').length,
       ignored: current.filter((f) => f.ignored).length
     },
-    actions: ['go-to-deploy']
+    // re-run too: AI answers vary, so a clean result is worth a second opinion
+    actions: ['rerun', 'go-to-deploy']
   }
 }
 
@@ -126,7 +127,8 @@ export function toolLines ({ state, toggles, runningStep }: VerdictInput): ToolL
     } else if (id === 'analysis' && step.data?.solhintError) {
       lines.push({ tools: ['solhint'], kind: 'failed', note: step.data.solhintError })
     } else if (id === 'ai' && step.status === 'passed') {
-      lines.push({ tools, kind: 'clear' })
+      const model = step.data?.answer?.Model
+      lines.push({ tools, kind: 'clear', note: model ? `(checked by ${model})` : '' })
     }
   }
   return lines

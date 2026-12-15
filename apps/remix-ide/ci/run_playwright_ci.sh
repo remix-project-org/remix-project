@@ -55,9 +55,17 @@ if [ "$ready" -ne 1 ]; then
   exit 1
 fi
 
-echo "Remix is up. Running Playwright tests (project=$PROJECT spec=${SPEC:-<all>})"
+# Build --shard flag when CircleCI is running multiple parallel nodes
+SHARD_FLAG=""
+if [ "${CIRCLE_NODE_TOTAL:-1}" -gt 1 ]; then
+  SHARD_INDEX=$((CIRCLE_NODE_INDEX + 1))
+  SHARD_FLAG="--shard=${SHARD_INDEX}/${CIRCLE_NODE_TOTAL}"
+  echo "Sharding: node ${CIRCLE_NODE_INDEX} of ${CIRCLE_NODE_TOTAL} → --shard=${SHARD_INDEX}/${CIRCLE_NODE_TOTAL}"
+fi
+
+echo "Remix is up. Running Playwright tests (project=$PROJECT spec=${SPEC:-<all>} ${SHARD_FLAG})"
 if [ -n "$SPEC" ]; then
-  yarn playwright test "$SPEC" --project="$PROJECT"
+  yarn playwright test "$SPEC" --project="$PROJECT" $SHARD_FLAG
 else
-  yarn playwright test --project="$PROJECT"
+  yarn playwright test --project="$PROJECT" $SHARD_FLAG
 fi

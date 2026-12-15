@@ -4,6 +4,7 @@
 
 import { endpointUrls } from "@remix-endpoints-helper"
 import { IMCPToolResult } from '../../types/mcp';
+import { getRemixAuthHeader } from '../../inferencers/auth';
 import { BaseToolHandler } from '../registry/RemixToolRegistry';
 import {
   ToolCategory,
@@ -63,11 +64,13 @@ export class SlitherHandler extends BaseToolHandler {
 
       const flattened = await plugin.call('contractflattener', 'flattenContract', compilationResult.source, args.filePath, compilationResult.data, compilationResult.input, false);
 
-      // Call external Slither endpoint
+      // Call external Slither endpoint. The MCP gateway only lets signed-in
+      // users run Slither, so the user's bearer token must go with it.
       const response = await fetch(endpointUrls.mcpCorsProxy + '/slither/analyze', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...getRemixAuthHeader()
         },
         body: JSON.stringify({
           sources: { [args.filePath]: { content: flattened } },
@@ -75,6 +78,9 @@ export class SlitherHandler extends BaseToolHandler {
         })
       });
 
+      if (response.status === 401) {
+        throw new Error('Sign in to Remix to run Slither.');
+      }
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
       }

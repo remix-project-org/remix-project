@@ -14,7 +14,12 @@ export function defineGetterMemoized<K extends keyof any, T, O extends { [k in K
 
       case 'todo':
         state = 'doing';
-        value = getter();
+        try {
+          value = getter();
+        } catch (error) {
+          state = 'todo';
+          throw error;
+        }
         state = 'done';
         return value;
       }

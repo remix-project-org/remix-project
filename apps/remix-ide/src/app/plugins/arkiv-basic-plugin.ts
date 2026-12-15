@@ -73,6 +73,36 @@ export interface ArkivQueryResult {
   count?: string
 }
 
+// ─── Chunked file types ─────────────────────────────────────────────────────
+
+export interface UploadChunkedFileParams {
+  payload: string // hex-encoded file content
+  filename: string
+  contentType: string
+  attributes?: Record<string, unknown>
+  expires: ExpiresInput
+}
+
+export interface ChunkedUploadResult {
+  manifestKey: string
+  txHash: string
+  chunkCount: number
+  sha256?: string
+  expiresAt?: string
+}
+
+export interface DownloadChunkedFileParams {
+  manifestKey: string
+  expectedSha256?: string
+}
+
+export interface ChunkedDownloadResult {
+  payload: string // hex-encoded file content
+  contentType?: string
+  filename?: string
+  sha256?: string
+}
+
 // ─── Profile ────────────────────────────────────────────────────────────────
 
 const profile = {
@@ -83,6 +113,7 @@ const profile = {
     'unlock', 'lock', 'isUnlocked',
     'createEntity', 'getEntity', 'patchEntity', 'deleteEntity', 'extendEntity',
     'query', 'getEntityCount',
+    'uploadChunkedFile', 'downloadChunkedFile',
   ],
   events: ['unlocked', 'locked'],
   version: '1.0.0',
@@ -103,9 +134,14 @@ export class ArkivBasicPlugin extends Plugin {
 
   private async _fetch<T>(path: string, options?: RequestInit): Promise<T> {
     if (!this._ready) throw new Error('Arkiv: not unlocked — call unlock() first')
+    const token = localStorage.getItem('remix_access_token')
     const res = await fetch(`${PROXY_BASE_URL}${path}`, {
-      headers: { 'Content-Type': 'application/json' },
       ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...options?.headers,
+      },
     })
     const body = await res.json()
     if (!res.ok) throw new Error(body.error ?? `Arkiv proxy error ${res.status}`)
@@ -175,5 +211,21 @@ export class ArkivBasicPlugin extends Plugin {
   async getEntityCount(): Promise<number> {
     const { count } = await this._fetch<{ count: string }>('/entity-count')
     return Number(count)
+  }
+
+  // ─── Chunked file operations ─────────────────────────────────────────────
+
+  async uploadChunkedFile(params: UploadChunkedFileParams): Promise<ChunkedUploadResult> {
+    return this._fetch('/upload-chunked-file', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    })
+  }
+
+  async downloadChunkedFile(params: DownloadChunkedFileParams): Promise<ChunkedDownloadResult> {
+    return this._fetch('/download-chunked-file', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    })
   }
 }

@@ -341,8 +341,16 @@ export async function resolveEnsToAddress(name: string, targetChainId = 1): Prom
     ? 'https://shared.eu-central-1.getblock.io/7fbe62b139884d2c9c1616ca0de8b5b2'
     : 'https://shared.eu-central-1.getblock.io/7e6ea21884124608a04c97748e7f831e'
   const client = createPublicClient({ chain: ensChain, transport: http(rpcUrl) })
-  // ENSIP-11: EVM coin type = 0x80000000 | chainId; mainnet/Sepolia use the standard ETH coin type 60
-  const coinType = isL1EnsChain(targetChainId) ? 60 : (0x80000000 | targetChainId) >>> 0
-  const address = await client.getEnsAddress({ name: normalize(name), coinType })
+
+  // For L2 chains, try the ENSIP-11 chain-specific coin type first (0x80000000 | chainId).
+  // Names like storagetest.project.remixonchain.eth carry per-chain records this way.
+  // If nothing is set (e.g. vitalik.eth has no L2 record), fall back to coin type 60 (ETH mainnet).
+  if (!isL1EnsChain(targetChainId)) {
+    const coinType = (0x80000000 | targetChainId) >>> 0
+    const address = await client.getEnsAddress({ name: normalize(name), coinType })
+    if (address) return address
+  }
+
+  const address = await client.getEnsAddress({ name: normalize(name), coinType: 60 })
   return address ?? null
 }
