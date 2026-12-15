@@ -36,6 +36,11 @@ import { createCodeAnalysisTools } from './handlers/CodeAnalysisHandler';
 import { createContractClassificationTools } from './handlers/ContractClassifierHandler';
 import { createChartJsTools } from './handlers/ChartJsHandler';
 import { createTutorialsTools } from './handlers/TutorialsHandler';
+import { createWorkspaceTemplateTools } from './handlers/WorkspaceTemplatesHandler';
+import { createAuditChecklistTools } from './handlers/AuditChecklistHandler';
+import { createWorkspaceManagementTools } from './handlers/WorkspaceManagementHandler';
+import { createGitTools } from './handlers/GitHandler';
+import { createUnitTestTools } from './handlers/UnitTestHandler';
 import { createAmpTools } from './handlers/AmpHandler';
 import { createMathUtilsTools } from './handlers/MathUtilsHandler';
 import { createFoundryHardhatTools } from './handlers/FoundryHardhatHandler';
@@ -352,7 +357,9 @@ export class RemixMCPServer extends EventEmitter implements IRemixMCPServer {
         currentFile,
         permissions: permissionCheckResult.userPermissions,
         timestamp,
-        requestId: executionId
+        requestId: executionId,
+        sessionId: call.sessionId,
+        requestsPerMinute: call.requestsPerMinute
       };
 
       const securityResult = await this._securityMiddleware.validateToolCall(call, context, this._plugin);
@@ -385,7 +392,7 @@ export class RemixMCPServer extends EventEmitter implements IRemixMCPServer {
 
       // STEP 3: File Permision Check (for file operations)
       const fileOperations = ['file_write', 'file_create', 'file_delete', 'file_move', 'file_copy', 'file_replace'];
-      if (fileOperations.includes(call.name)) {
+      if (fileOperations.includes(call.name) && !call.approvedByCaller) {
         const filePath = call.arguments?.path || call.arguments?.filePath || call.arguments?.from || call.arguments?.source;
 
         if (filePath) {
@@ -866,6 +873,13 @@ export class RemixMCPServer extends EventEmitter implements IRemixMCPServer {
       // Register tutorial tools
       const tutorialTools = createTutorialsTools();
       this._tools.registerBatch(tutorialTools);
+
+      // Workspace templates and audit checklists, so the AI can offer them in chat instead of driving the dialogs
+      this._tools.registerBatch(createWorkspaceTemplateTools());
+      this._tools.registerBatch(createAuditChecklistTools());
+      this._tools.registerBatch(createWorkspaceManagementTools());
+      this._tools.registerBatch(createGitTools());
+      this._tools.registerBatch(createUnitTestTools());
 
       // Register Amp tools
       /*

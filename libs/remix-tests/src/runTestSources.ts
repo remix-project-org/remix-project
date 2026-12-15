@@ -61,12 +61,13 @@ export class UnitTestRunner {
             // If contract deployment fails because of 'Out of Gas' error, try again with double gas
             // This is temporary, should be removed when remix-tests will have a dedicated UI to
             // accept deployment params from UI
-            if (err.includes('missing revert data')) {
+            // deployAll reports a string or an Error/ethers error object
+            if (String(err?.message || err).includes('missing revert data')) {
               deployAll(compilationResult, this.provider, this.testsAccounts, true, deployCb, (error, contracts) => {
-                if (error) next([{ message: 'contract deployment failed after trying twice: ' + (error || error.error), severity: 'error' }]) // IDE expects errors in array
+                if (error) next([{ message: 'contract deployment failed after trying twice: ' + (error?.message || error?.error || error), severity: 'error' }]) // IDE expects errors in array
                 else next(null, compilationResult, contracts)
               })
-            } else { next([{ message: 'contract deployment failed: ' + (err || err.error), severity: 'error' }]) } // IDE expects errors in array
+            } else { next([{ message: 'contract deployment failed: ' + (err?.message || err?.error || err), severity: 'error' }]) } // IDE expects errors in array
           } else { next(null, compilationResult, contracts) }
         })
       },

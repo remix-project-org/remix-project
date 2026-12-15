@@ -7,12 +7,13 @@ import { EventEmitter } from 'events'
 import * as packageJson from '../../../../../package.json'
 import { TemplateExplorerProvider } from 'libs/remix-ui/template-explorer-modal/context/template-explorer-context'
 import { WorkspaceTemplate } from 'libs/remix-ui/workspace/src/lib/types'
+import { templatesRepository } from 'libs/remix-ui/template-explorer-modal/src/utils/helpers'
 
 const pluginProfile = {
   name: 'templateexplorermodal',
   displayName: 'Template Explorer Modal',
   description: 'Template Explorer Modal',
-  methods: ['addArtefactsToWorkspace', 'updateTemplateExplorerInFileMode', 'importFromExternal', 'resetIpfsMode', 'resetFileMode', 'importFromHttps', 'resetHttpsMode'],
+  methods: ['getTemplates', 'addArtefactsToWorkspace', 'updateTemplateExplorerInFileMode', 'importFromExternal', 'resetIpfsMode', 'resetFileMode', 'importFromHttps', 'resetHttpsMode'],
   events: [],
   maintainedBy: 'Remix',
   kind: 'templateexplorermodal',
@@ -46,11 +47,17 @@ export class TemplateExplorerModalPlugin extends Plugin {
 
   }
 
+  /** The template catalogue the dialog shows, as plain data (used by the AI workspace tools). */
+  getTemplates() {
+    return JSON.parse(JSON.stringify(templatesRepository))
+  }
+
   async addArtefactsToWorkspace(workspaceTemplateName: WorkspaceTemplate, opts: any, isEmpty: boolean, cb: (err: Error) => void) {
     this.emit('addTemplateToWorkspaceReducerEvent', workspaceTemplateName, opts, isEmpty, (err: Error) => {
       if (err) {
         console.error(err)
       }
+      if (typeof cb === 'function') cb(err)
     })
   }
 

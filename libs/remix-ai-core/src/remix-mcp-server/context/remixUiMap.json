@@ -5,7 +5,8 @@
     "dataId": "Every interactive element in Remix carries a `data-id` attribute. Address it in CSS as [data-id=\"<value>\"].",
     "pluginCall": "Remix is a plugin engine, and `preferPluginCalls` records the internal call a capability is reached by. You cannot issue these calls directly — they are what the dedicated tools do for you, so read them as a pointer to the right tool. When a listed call has no tool behind it, clicking a `dataId` via inspect_ui + click_element is the only route.",
     "activation": "A plugin must be active before its panel can be focused. `menuicons.select(<name>)` activates and reveals a sidePanel plugin in one step.",
-    "iframes": "Plugins with kind 'iframe' render cross-origin. Their internals are invisible to inspect_ui and blank in screenshots — drive them through their plugin methods only."
+    "iframes": "Plugins with kind 'iframe' render cross-origin. Their internals are invisible to inspect_ui and blank in screenshots — drive them through their plugin methods only.",
+    "stability": "The layout (top bar, icon bar, side panel, main panel, terminal, status bar) is stable. Elements with `shownWhen` are conditional: they exist only in that state, so check with inspect_ui or get_ui_state before saying one is there or missing, and look again after anything changes state (a deploy, a failed transaction, a debug session). Never describe the interface from memory."
   },
   "layout": {
     "root": { "dataId": "remixIDE", "description": "The whole IDE shell. Everything below is inside it." },
@@ -156,9 +157,9 @@
         { "label": "Account selector", "dataId": "runTabSelectAccount", "children": ["udapp-copy-account-address"] },
         { "label": "Value to send", "dataId": "udapp_value", "description": "Amount attached to the next transaction; unit selector is remixDRValueLabel." },
         { "label": "Contract to deploy", "dataId": "contractDropdownContainer" },
-        { "label": "Deploy with proxy", "dataId": "contractGUIDeployWithProxy", "children": ["contractGUIUpgradeImplementation"] },
-        { "label": "Deployed instances", "dataId": "deployedContracts", "description": "Expand an instance to call its functions. Count badge is deployedContractsBadge." },
-        { "label": "Clear deployed instances", "dataId": "deployAndRunClearInstances" }
+        { "label": "Deploy with proxy", "dataId": "contractGUIDeployWithProxy", "children": ["contractGUIUpgradeImplementation"], "shownWhen": "the selected contract is upgradeable (UUPS)" },
+        { "label": "Deployed instances", "dataId": "deployedContracts", "description": "Expand an instance to call its functions. Count badge is deployedContractsBadge.", "shownWhen": "a contract is deployed or added in this environment; an instance lists its functions only when expanded" },
+        { "label": "Clear deployed instances", "dataId": "deployAndRunClearInstances", "shownWhen": "there are deployed instances" }
       ]
     },
     {
@@ -169,10 +170,13 @@
       "openWith": "menuicons.select('debugger')",
       "elements": [
         { "label": "Transaction hash input", "dataId": "debuggerTransactionInput" },
-        { "label": "Start debugging", "dataId": "debuggerTransactionStartButton" },
-        { "label": "Call trace", "dataId": "callTraceHeader" },
-        { "label": "Local variables", "dataId": "stateLocalsContent" },
-        { "label": "Transaction summary fields", "dataId": "txStatus", "children": ["txFrom", "txTo", "txFunction", "txGasUsed", "txGasPrice", "txFee", "txNonce", "txBlock", "txIndex", "txTimestamp", "txDetails"] }
+        { "label": "Start debugging", "dataId": "debuggerTransactionStartButton", "description": "While a session runs the same data-id is the Stop debugging button." },
+        { "label": "Call trace", "dataId": "callTraceHeader", "shownWhen": "a debug session is running" },
+        { "label": "Selected call in the call trace", "dataId": "callTraceSelectedRow", "description": "Other rows are callTraceRow-<scopeId>.", "children": ["callTraceJumpInto", "callTraceJumpEnd", "callTraceJumpOver", "callTraceJumpOut"], "shownWhen": "a debug session is running; Jump Out only on the selected call. Buttons on other rows carry the row's suffix, e.g. callTraceJumpInto-<scopeId>" },
+        { "label": "Step controls (editor bottom bar)", "dataId": "debugStepControls", "description": "Back over, back into, into, over, previous/next breakpoint, and Jump to revert, under the code being stepped through.", "children": ["btnStepBackward", "btnStepBack", "btnStepInto", "btnStepForward", "btnJumpPreviousBreakpoint", "btnJumpNextBreakpoint", "btnJumpToRevert"], "shownWhen": "a debug session is running; btnJumpToRevert only when the transaction reverted" },
+        { "label": "Execution trace (terminal)", "dataId": "execTraceRow-<scopeId>", "description": "The selected call's steps, in the terminal panel. Each row has execTraceJumpInto-, execTraceJumpEnd-, execTraceJumpOver-, execTraceJumpOut-<scopeId>.", "shownWhen": "a call is selected in the call trace and the terminal is open" },
+        { "label": "Local variables", "dataId": "stateLocalsContent", "shownWhen": "a debug session is running and execution is inside a function" },
+        { "label": "Transaction summary fields", "dataId": "txStatus", "children": ["txFrom", "txTo", "txFunction", "txGasUsed", "txGasPrice", "txFee", "txNonce", "txBlock", "txIndex", "txTimestamp", "txDetails"], "shownWhen": "a debug session is running" }
       ]
     },
     {

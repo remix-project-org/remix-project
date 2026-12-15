@@ -480,7 +480,7 @@ For Inline mode, preserve the existing /frontend overwrite confirmation flow.`
   if (isDebugging && isDebuggerActive) {
     return (
       <div className="bottom-bar border-top border-bottom" data-id="bottomBarPanel">
-        <div className="debug-controls">
+        <div className="debug-controls" data-id="debugStepControls">
           <button
             className="btn btn-sm btn-secondary debug-btn"
             onClick={() => {

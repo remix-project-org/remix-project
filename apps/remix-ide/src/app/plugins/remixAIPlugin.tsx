@@ -14,7 +14,7 @@ import type { AuditMatchRequest, AuditMatchResult } from '@remix/remix-ai-core';
 import axios from 'axios';
 import { endpointUrls } from "@remix-endpoints-helper"
 import { Registry } from '@remix-project/remix-lib'
-import { DeepAgentEventBridge, MCPServerManager, PermissionChecker, ModelManager, DeepAgentManager, ChatRequestBuffer, ApiKeySettingsHelper } from './remixAI'
+import { DeepAgentEventBridge, MCPServerManager, PermissionChecker, ModelManager, DeepAgentManager, ChatRequestBuffer, ApiKeySettingsHelper, ClaudeBridgeManager } from './remixAI'
 
 const profile = {
   name: 'remixAI',
@@ -34,7 +34,9 @@ const profile = {
     'clearCaches', 'cancelRequest',
     'getAllowedModels', 'setModelAccess',
     'isUsingOwnApiKey', 'getApiKeyStatus', 'fallbackToProxy',
-    'getRouteStatus', 'audit_category_match', 'getCompletionStatus'
+    'getRouteStatus', 'audit_category_match', 'getCompletionStatus',
+    'enableClaudeBridge', 'disableClaudeBridge', 'getClaudeBridgeStatus', 'setClaudeBridgeRouteChat', 'setClaudeBridgeApprovals', 'rotateClaudeBridgeToken', 'revokeClaudeBridgeGrant',
+    'getClaudeBridgeActivity', 'setClaudeBridgePaused', 'clearClaudeBridgeActivity', 'openClaudeWizard', 'showClaudeActivity', 'openClaude', 'isClaudeMode', 'sendToClaude', 'removeClaudeInboxItem', 'setClaudeFollow', 'openClaudeActivityTarget'
   ],
   events: [
     'modelChanged',
@@ -53,7 +55,8 @@ const profile = {
     'aiScreenshotCaptured', 'onAIFileChanged',
     'onInactivityTimeout', 'onModelUsed',
     'onStreamReplace', 'onModelDegraded', 'onTokenUsage',
-    'requestCancelled'
+    'requestCancelled',
+    'claudeBridgeStatusChanged', 'claudeBridgeActivity', 'claudeBridgeWizardRequested', 'claudeBridgeActivityRequested'
   ],
   icon: 'assets/img/remix-logo-blue.png',
   description: 'RemixAI provides AI services to Remix Web3.',
@@ -121,12 +124,20 @@ export class RemixAIPlugin extends Plugin {
   private permissionChecker: PermissionChecker
   private modelManager: ModelManager
   private deepAgentManager: DeepAgentManager
+  private claudeBridge: ClaudeBridgeManager
 
   constructor() {
     super(profile)
     this.eventBridge = new DeepAgentEventBridge()
     this.mcpManager = new MCPServerManager(this as any)
     this.permissionChecker = new PermissionChecker(this as any)
+    this.claudeBridge = new ClaudeBridgeManager({
+      plugin: this as any,
+      getRemixMCPServer: () => this.remixMCPServer,
+      getToken: this.getMcpAuthToken,
+      mcpBaseUrl: () => endpointUrls.mcp,
+      revealConsole: () => this.revealAssistantInRightPanel(true)
+    })
     this.deepAgentEnabled = true
 
     this.modelManager = new ModelManager({
@@ -445,6 +456,7 @@ export class RemixAIPlugin extends Plugin {
     // The UI cannot use plugin.call() here because remixAI's request queue is busy with
     // the in-flight answer() call that is awaiting this very approval.
     this.on('remixaiassistant' as any, 'toolApprovalResponse', (response: { requestId: string; approved: boolean; modifiedArgs?: Record<string, any>; timedOut?: boolean }) => {
+      if (this.claudeBridge.respondToToolApproval(response)) return
       this.deepAgentManager.respondToToolApproval(response)
     })
 
@@ -506,7 +518,13 @@ export class RemixAIPlugin extends Plugin {
     this.on('auth', 'authStateChanged', async (authState: any) => {
       // New account / new entitlements — re-evaluate completion from scratch.
       this.setCompletionBlock(null)
+      void this.claudeBridge.onAuthChanged()
       await this.refreshMCPServersOnAuthChange(authState);
+    });
+
+    // Keep the Claude connection signed in after a sign-in refresh
+    this.on('auth', 'tokenRefreshed', () => {
+      void this.claudeBridge.onAuthChanged()
     });
 
     const allTools = await this.mcpInferencer?.getAllTools();
@@ -631,6 +649,7 @@ export class RemixAIPlugin extends Plugin {
 
     // initialize the remix MCP server
     this.remixMCPServer = await createRemixMCPServer(this)
+    this.claudeBridge.start()
 
     return true
   }
@@ -897,6 +916,14 @@ export class RemixAIPlugin extends Plugin {
 
   async answer(prompt: string, params: IParams=GenerationParams): Promise<any> {
     this.emit('chatMessageSent')
+    // Bring-your-own-Claude: the user's local Claude Code does the thinking on
+    // their own plan; the reply streams back through claudeBridge events.
+    if (this.claudeBridge.isChatRouteActive()) {
+      const currentFile = await this.call('fileManager', 'getCurrentFile').catch(() => '')
+      const workspace = await this.call('filePanel', 'getCurrentWorkspace').catch(() => null)
+      remixAILogger.log('[answer][route-flow] dispatch=claude-bridge')
+      return this.claudeBridge.sendChat(prompt, { current_file: currentFile || '', workspace: workspace?.name || '' })
+    }
     const result = await this.withAssistantGate(this.getSelectedModelRequiredFeature(), async () => {
       this.traceRouteDecision('answer', { promptLen: prompt?.length ?? 0 })
       let newPrompt = await this.codeExpAgent.chatCommand(prompt)
@@ -1459,7 +1486,113 @@ export class RemixAIPlugin extends Plugin {
   }
 
   respondToToolApproval(response: { requestId: string; approved: boolean; modifiedArgs?: Record<string, any> }): void {
+    if (this.claudeBridge.respondToToolApproval(response)) return
     this.deepAgentManager.respondToToolApproval(response)
+  }
+
+  enableClaudeBridge() {
+    return this.claudeBridge.enable()
+  }
+
+  disableClaudeBridge() {
+    return this.claudeBridge.disable()
+  }
+
+  getClaudeBridgeStatus() {
+    return this.claudeBridge.getStatus()
+  }
+
+  setClaudeBridgeRouteChat(on: boolean) {
+    return this.claudeBridge.setRouteChat(on)
+  }
+
+  setClaudeBridgeApprovals(mode: 'auto' | 'always') {
+    return this.claudeBridge.setApprovals(mode)
+  }
+
+  getClaudeBridgeActivity() {
+    return this.claudeBridge.getActivity()
+  }
+
+  setClaudeBridgePaused(on: boolean) {
+    return this.claudeBridge.setPaused(on)
+  }
+
+  clearClaudeBridgeActivity() {
+    return this.claudeBridge.clearActivity()
+  }
+
+  /** Opens the AI panel with the "Use your own Claude" setup wizard (top bar, home tab, AI panel). */
+  async openClaudeWizard() {
+    await this.revealAssistantInRightPanel()
+    return this.claudeBridge.requestWizard()
+  }
+
+  /** Opens the AI panel on Claude's live activity. */
+  async showClaudeActivity() {
+    await this.revealAssistantInRightPanel()
+    return this.claudeBridge.requestActivity()
+  }
+
+  /**
+   * Claude entry points show the chat in the right panel, next to the editor and the deploy panel, whatever the
+   * current layout: leaves AI mode, moves the chat over from the left panel and unhides the right panel.
+   */
+  private async revealAssistantInRightPanel(auto = false) {
+    try {
+      await this.call('manager', 'activatePlugin', 'remixaiassistant')
+      if (await this.call('remixaiassistant' as any, 'isAIModeActive')) {
+        // Claude started on its own: AI mode already shows the console, don't rearrange the user's layout
+        if (auto) return
+        await this.call('remixaiassistant' as any, 'restorePanel')
+      }
+      if (await this.call('rightSidePanel' as any, 'currentFocus') !== 'remixaiassistant') {
+        await this.call('sidePanel' as any, 'pinView', await this.call('remixaiassistant' as any, 'getProfile'))
+      }
+      await this.call('rightSidePanel' as any, 'highlight')
+    } catch (e) {
+      // Older layouts: at least select the chat wherever it lives
+      await this.call('menuicons', 'select', 'remixaiassistant').catch(() => {})
+    }
+  }
+
+  /** Top bar entry: the setup wizard until a Claude app is linked, the live activity after that. */
+  async openClaude() {
+    const s = this.claudeBridge.getStatus()
+    const setUp = s.enabled && s.state === 'connected' && (s.agents.length > 0 || (s.grants || []).length > 0)
+    return setUp ? this.showClaudeActivity() : this.openClaudeWizard()
+  }
+
+  /** Claude mode: the user's own Claude drives the IDE and the AI panel is its console (no Remix AI chat). */
+  isClaudeMode(): boolean {
+    return !!this.claudeBridge?.getStatus().enabled
+  }
+
+  /** "Ask AI" in Claude mode: hand the request to the user's Claude instead of Remix AI. */
+  sendToClaude(text: string, meta: { title?: string; source?: string } = {}) {
+    const item = this.claudeBridge.sendToClaude(text, meta)
+    void this.revealAssistantInRightPanel(true)
+    return item
+  }
+
+  removeClaudeInboxItem(id: string) {
+    return this.claudeBridge.removeInboxItem(id)
+  }
+
+  setClaudeFollow(on: boolean) {
+    return this.claudeBridge.setFollow(on)
+  }
+
+  openClaudeActivityTarget(target: { file?: string; panel?: string }) {
+    return this.claudeBridge.openTarget(target)
+  }
+
+  rotateClaudeBridgeToken() {
+    this.claudeBridge.rotateToken()
+  }
+
+  revokeClaudeBridgeGrant(grantId: string) {
+    this.claudeBridge.revokeGrant(grantId)
   }
 
   clearCaches(){
@@ -1469,6 +1602,11 @@ export class RemixAIPlugin extends Plugin {
   }
 
   async cancelRequest(historyMessages?: Array<{ role: 'user' | 'assistant'; content: string }>): Promise<void> {
+    if (this.claudeBridge.isChatRouteActive()) {
+      this.claudeBridge.cancel()
+      this.emit('requestCancelled')
+      return
+    }
     if (this.deepAgentEnabled && this.deepAgentInferencer) {
       // Forward the current chat history so the post-reinit DeepAgent
       // thread can be seeded with the prior turns instead of starting

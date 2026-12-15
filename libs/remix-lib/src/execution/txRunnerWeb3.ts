@@ -205,7 +205,7 @@ export class TxRunnerWeb3 {
       return await this.confirmTransaction(tx, network, tx['gasLimit'], args.determineGasPrice)
     } catch (err) {
       console.error(err)
-      if (err && err.error && err.error.indexOf('Invalid JSON RPC response') !== -1) {
+      if (err && typeof err.error === 'string' && err.error.indexOf('Invalid JSON RPC response') !== -1) {
         // // @todo(#378) this should be removed when https://github.com/WalletConnect/walletconnect-monorepo/issues/334 is fixed
         // Should log in terminal
         throw new Error('Gas estimation failed because of an unknown internal error. This may indicated that the transaction will fail.')
