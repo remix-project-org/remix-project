@@ -90,7 +90,8 @@ export function summarizeRevert(message: string): string {
   if (/out of gas/i.test(text)) return 'ran out of gas (raise gasLimit)'
   if (/reverted to the initial state/.test(text)) return 'reverted without a reason'
   const first = text.split('\n').map(l => l.trim()).find(l => l && !/^Error occurred:?$/i.test(l)) || text
-  return first.replace(/^(Error occurred:\s*)+/i, '').slice(0, 300)
+  // Drop the VM's internal state dump, e.g. "(vm hf=osaka -> block number=7 ..."
+  return first.replace(/^(Error occurred:\s*)+/i, '').replace(/\s*\(vm hf=.*$/, '').slice(0, 300)
 }
 
 function toHex(value: any): string | null {
