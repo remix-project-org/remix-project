@@ -27,6 +27,8 @@ export const CompilerApiMixin = (Base) => class extends Base {
   onCompilationFinished: (compilationDetails: { contractMap: { file: string } | Record<string, any>, contractsDetails: Record<string, any> }) => void
   onSessionSwitched: () => void
   onContentChanged: () => void
+  /** Set by the compiler panel: config file + pragma version step of its Compile button, run before every compile */
+  beforeCompile?: (fileName: string) => Promise<void>
   onFileClosed: (name: string) => void
   statusChanged: (data: { key: string | number, title?: string, type?: string }) => void
 
@@ -137,8 +139,14 @@ export const CompilerApiMixin = (Base) => class extends Base {
    * This function is used by remix-plugin compiler API.
    * @param {string} fileName to compile
    */
-  async compile (fileName) {
+  compile (fileName) {
+    return this.compileWithPanelSteps(fileName)
+  }
+
+  // Shared by plugin calls and Ctrl/Cmd+S (compile() is overridden by the plugin to toast the caller).
+  async compileWithPanelSteps (fileName) {
     this.currentFile = fileName
+    if (this.beforeCompile) await this.beforeCompile(fileName)
     let type = 'remix'
     if (await this.getAppParameter('hardhat-compilation')) type = 'hardhat'
     else if (await this.getAppParameter('truffle-compilation')) type = 'truffle'
@@ -390,10 +398,7 @@ export const CompilerApiMixin = (Base) => class extends Base {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.keyCode === 83 && this.currentFile !== '') {
         e.preventDefault()
         if (this.currentFile && (this.currentFile.endsWith('.sol') || this.currentFile.endsWith('.yul'))) {
-          if (await this.getAppParameter('hardhat-compilation')) this.compileTabLogic.runCompiler('hardhat')
-          else if (await this.getAppParameter('truffle-compilation')) this.compileTabLogic.runCompiler('truffle')
-          else if (await this.getAppParameter('foundry-compilation')) this.compileTabLogic.runCompiler('foundry')
-          else this.compileTabLogic.runCompiler('remix').catch((error) => {
+          this.compileWithPanelSteps(this.currentFile).catch((error) => {
             this.call('notification', 'toast', error.message)
           })
         } else if (this.currentFile && this.currentFile.endsWith('.circom')) {

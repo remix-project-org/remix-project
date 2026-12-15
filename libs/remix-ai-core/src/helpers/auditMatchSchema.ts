@@ -8,7 +8,7 @@ const MAX_TAXONOMY_CHARS = 12000
 /**
  * Schema for the model's reply.
  */
-export function buildAuditMatchSchema(allowedPaths: string[], maxMatches = 12) {
+export function buildAuditMatchSchema(allowedPaths: string[], maxMatches = 25) {
   return z.object({
     matches: z.array(z.object({
       path: z.string().describe(
@@ -62,7 +62,7 @@ export function trimSkeleton(skeleton: string, maxChars = MAX_SKELETON_CHARS): s
  * AUDIT_CATEGORY_MATCH_PROMPT; everything here is per-contract data.
  */
 export function buildAuditMatchPrompt(request: AuditMatchRequest): { system: string; human: string } {
-  const maxMatches = request.maxMatches ?? 12
+  const maxMatches = request.maxMatches ?? 25
   const taxonomy = request.taxonomy ?? []
   const contract = request.contract ?? { path: 'unknown', skeleton: '' }
 

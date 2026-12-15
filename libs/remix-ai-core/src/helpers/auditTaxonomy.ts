@@ -210,7 +210,7 @@ function coerceConfidence(value: unknown): AuditMatchConfidence {
 export function filterAuditMatches(
   parsed: unknown,
   allowedPaths: string[],
-  maxMatches = 12
+  maxMatches = 25
 ): { matches: AuditMatch[]; discarded: string[] } {
   const empty = { matches: [] as AuditMatch[], discarded: [] as string[] }
   const rawMatches = (parsed as any)?.matches

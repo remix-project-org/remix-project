@@ -701,6 +701,8 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
 
     try {
       await plugin.call('manager', 'activatePlugin', 'solidity')
+      // The panel's config-file and pragma-version step is registered by the mounted panel.
+      await plugin.call('menuicons', 'select', 'solidity')
 
       // `compile` resolves as soon as the job is queued, so the artifact is
       // only guaranteed once compilationFinished lands. The timeout covers a

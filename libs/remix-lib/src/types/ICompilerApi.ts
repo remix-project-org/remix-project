@@ -32,6 +32,8 @@ export interface ICompilerApi {
     onCompilationFinished: (contractsDetails: any, contractMap: any) => void
     onSessionSwitched: () => void
     onContentChanged: () => void
+    /** Set by the compiler panel: config file + pragma version step, run before every compile */
+    beforeCompile?: (fileName: string) => Promise<void>
     onFileClosed: (name: string) => void
 
     resolveContentAndSave: (url: string) => Promise<string>

@@ -518,6 +518,14 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
     })
   }
 
+  // Editor button and Ctrl/Cmd+S compile through the api; reassigned each render so it sees the current state.
+  useEffect(() => {
+    api.beforeCompile = async (fileName) => {
+      if (state.useFileConfiguration) await createNewConfigFile()
+      _setCompilerVersionFromPragma(fileName)
+    }
+  })
+
   const startAudit = async (auditType: 'security' | 'gas') => {
     // Subscribers get the full audit (AI match, then the harness), the same flow as every other audit button.
     if (auditType === 'security' && hasAuditorPermission) {

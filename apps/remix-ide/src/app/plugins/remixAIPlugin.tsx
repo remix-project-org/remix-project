@@ -7,7 +7,7 @@ import { MCPInferencer, DeepAgentInferencer, onApiKeysChange, DeepAgentErrorType
 import { IMCPServer, IMCPConnectionStatus } from '@remix/remix-ai-core';
 import { RemixMCPServer, createRemixMCPServer } from '@remix/remix-ai-core';
 import { AIModel, isBedrockModel, BEDROCK_API_KEY_SETTING } from '@remix/remix-ai-core';
-import { aiErrorFromException, parseAIErrorEnvelope, isInsufficientCreditsError, type AIError } from '@remix/remix-ai-core';
+import { aiErrorFromException, parseAIErrorEnvelope, isInsufficientCreditsError, isProviderRefusal, type AIError } from '@remix/remix-ai-core';
 import { runLightSecurityCheck, LIGHT_SECURITY_CHECK_DEFAULT_MODEL, type LightSecurityCheckOutcome, type LightSecurityCheckMode } from '@remix/remix-ai-core';
 import { buildAuditMatchSchema, buildAuditMatchPrompt, filterAuditMatches, parseLooseJson, AUDIT_CATEGORY_MATCH_PROMPT } from '@remix/remix-ai-core';
 import type { AuditMatchRequest, AuditMatchResult } from '@remix/remix-ai-core';
@@ -916,6 +916,11 @@ export class RemixAIPlugin extends Plugin {
         audit: task => this.auditInference(AUDIT_PASS_PROMPT, context, task, abort.signal).catch(e => {
           // Stopped by the user: end the run, nothing to report.
           if (abort.signal.aborted) throw Object.assign(new Error('stopped by you'), { fatal: true })
+          // The provider refuses security-audit content (e.g. OpenAI's cyber policy): every pass on
+          // this model would get the same answer, and it is not an account problem to report.
+          if (isProviderRefusal(e)) {
+            throw Object.assign(new Error(`${job.model || 'This model'} refused the audit under its provider's content policy. Pick another model (for example a Claude model) in the chat, then Retry.`), { fatal: true })
+          }
           // Fewer items will not fix these, so the runner must not split on them.
           const status = e?.status ?? e?.response?.status
           if (e && typeof e === 'object' && (isInsufficientCreditsError(this.toAIError(e)) || status === 401 || status === 403 || e.name === 'AbortError')) {
