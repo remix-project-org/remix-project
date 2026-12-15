@@ -17,7 +17,15 @@ export interface PointerOptions {
   msPerStep?: number
   /** Dim the rest of the screen (tours); off for quick flashes. */
   dim?: boolean
+  /**
+   * Keep the last step on screen until it is cleared, replaced or the user
+   * presses Escape. Talking takes as long as it takes, so a timer would cut it off.
+   */
+  holdLast?: boolean
 }
+
+/** A held highlight still goes away on its own after this long. */
+const MAX_HOLD_MS = 10 * 60 * 1000
 
 const ROOT_ID = 'remix-ai-pointer'
 const MAX_CAPTION = 240
@@ -26,6 +34,8 @@ const PAD = 6
 let runId = 0
 /** A tour the model asked for; quick flashes must not cut it short. */
 let tourActive = false
+/** The run whose steps are on screen. */
+let owner = 0
 
 function ensureStyles(): void {
   if (document.getElementById(`${ROOT_ID}-style`)) return
@@ -104,6 +114,22 @@ function place(container: HTMLElement, step: PointerStep, label: string | null):
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
+/** Wait until the time is up, another call takes over, or the user presses Escape. */
+function hold(ms: number, id: number): Promise<void> {
+  return new Promise(resolve => {
+    const done = () => {
+      clearTimeout(timer)
+      clearInterval(poll)
+      window.removeEventListener('keydown', onKey, true)
+      resolve()
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { runId++; done() } }
+    const timer = setTimeout(done, ms)
+    const poll = setInterval(() => { if (id !== runId) done() }, 250)
+    window.addEventListener('keydown', onKey, true)
+  })
+}
+
 /** Remove whatever is drawn and stop a running sequence. */
 export function clearPointer(): void {
   runId++
@@ -121,8 +147,9 @@ export async function pointAt(steps: PointerStep[], opts: PointerOptions = {}): 
   const ms = Math.min(Math.max(opts.msPerStep ?? 4000, 800), 20000)
   ensureStyles()
   const container = root(!!opts.dim)
-  const tour = !!opts.dim || steps.length > 1
-  if (tour) tourActive = true
+  owner = id
+  // What the model asked to show is not cut short by follow-along flashes
+  tourActive = !!opts.dim || steps.length > 1 || !!opts.holdLast
   let current: () => void = () => {}
   const onMove = () => current()
   window.addEventListener('resize', onMove)
@@ -136,14 +163,17 @@ export async function pointAt(steps: PointerStep[], opts: PointerOptions = {}): 
       const label = steps.length > 1 ? `${i + 1} of ${steps.length}` : null
       current = () => place(container, step, label)
       current()
-      await wait(ms)
+      const last = i === steps.length - 1
+      await hold(last && opts.holdLast ? MAX_HOLD_MS : ms, id)
     }
   } finally {
     window.removeEventListener('resize', onMove)
     window.removeEventListener('scroll', onMove, true)
-    if (id === runId) {
+    // A newer call owns the overlay once it draws; otherwise (done, Escape) this run removes it
+    if (owner === id) {
       container.remove()
       tourActive = false
+      owner = 0
     }
   }
 }

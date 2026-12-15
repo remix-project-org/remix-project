@@ -25,7 +25,7 @@ import { getContractData } from '@remix-project/core-plugin'
 import { remixAILogger } from '../../helpers/logger'
 import { trackMatomoEvent, deployFailureReason, type AgentDeployLocalFailureReason, type DeployFailureReason } from '@remix-api'
 import type { TxResult } from '@remix-project/remix-lib';
-import { BrowserProvider, formatEther } from "ethers"
+import { BrowserProvider, formatEther, hexlify } from "ethers"
 import { toNumber } from 'ethers'
 import { execution } from '@remix-project/remix-lib';
 import { CompilerAbstract } from '@remix-project/remix-solidity';
@@ -34,6 +34,71 @@ const { txFormat, txHelper: { makeFullTypeDefinition } } = execution;
 /**
  * Deploy Contract Tool Handler
  */
+// ---------------------------------------------------------------------------
+// Sender and result checks shared by the transaction tools.
+// A tool must fail when its effect did not happen: a transaction from another
+// account than the one asked for, or a reverted one, is never a success.
+// ---------------------------------------------------------------------------
+
+const sameAddress = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase()
+
+/** The account to send from: the requested one if the environment has it, else the selected account. */
+async function resolveSender(plugin: Plugin, requested?: string): Promise<{ from?: string; error?: string }> {
+  if (!requested) {
+    const selected = await plugin.call('udappEnv' as any, 'getSelectedAccount').catch(() => null)
+    return { from: selected || undefined }
+  }
+  if (!/^0x[a-fA-F0-9]{40}$/.test(requested)) return { error: `Invalid account address '${requested}'.` }
+  const loaded: any[] = await plugin.call('udappEnv' as any, 'getLoadedAccounts').catch(() => []) || []
+  const match = loaded.find((a: any) => sameAddress(a?.account, requested))
+  if (!match) {
+    const list = loaded.map((a: any) => a?.account).filter(Boolean).slice(0, 10).join(', ')
+    return { error: `Account ${requested} is not available in the current environment, so nothing was sent.${list ? ` Available accounts: ${list}.` : ''}` }
+  }
+  return { from: match.account }
+}
+
+/** The sender recorded on the receipt or transaction, when the result carries one. */
+function actualSender(txResult: any): string | undefined {
+  return txResult?.receipt?.from || txResult?.tx?.from || txResult?.from
+}
+
+function senderMismatch(expected: string | undefined, txResult: any): string | null {
+  const actual = actualSender(txResult)
+  if (!expected || !actual || sameAddress(expected, actual)) return null
+  return `The transaction was sent from ${actual}, not from the requested account ${expected}. Treat it as NOT done from ${expected}.`
+}
+
+/**
+ * Remix's revert text is written for the terminal (repeated, with layout and a
+ * gas hint). Pull out the decoded reason: a custom error with its arguments,
+ * or the require/revert message. Falls back to the first line otherwise.
+ */
+export function summarizeRevert(message: string): string {
+  const text = String(message || '')
+  const custom = text.match(/Error provided by the contract:\s*\n(\w+)\s*\nParameters:\s*\n(\{[\s\S]*?\n\})/)
+  if (custom) {
+    let params = ''
+    try {
+      const parsed = JSON.parse(custom[2])
+      params = Object.entries(parsed).map(([k, v]: [string, any]) => `${k}=${v?.value ?? v}`).join(', ')
+    } catch { /* keep the bare name */ }
+    return `reverted with ${custom[1]}(${params})`
+  }
+  const reason = text.match(/Reason provided by the contract: "([\s\S]*?)"\./)
+  if (reason) return `reverted: "${reason[1]}"`
+  if (/out of gas/i.test(text)) return 'ran out of gas (raise gasLimit)'
+  if (/reverted to the initial state/.test(text)) return 'reverted without a reason'
+  const first = text.split('\n').map(l => l.trim()).find(l => l && !/^Error occurred:?$/i.test(l)) || text
+  return first.replace(/^(Error occurred:\s*)+/i, '').slice(0, 300)
+}
+
+function toHex(value: any): string | null {
+  if (value == null) return null
+  if (typeof value === 'string') return value.startsWith('0x') ? value : `0x${value}`
+  try { return hexlify(value) } catch { return null }
+}
+
 export class DeployContractHandler extends BaseToolHandler {
   name = 'deploy_contract';
   description = 'Deploy a compiled contract to the selected environment. Compile the file first — deployment reads the latest compilation result.';
@@ -132,7 +197,11 @@ export class DeployContractHandler extends BaseToolHandler {
         try {
           await plugin.call('udappEnv' as any, 'setSelectedAccount', args.account)
         } catch (e) {
-          return fail('account-selection-failed', `Could not select account '${args.account}': ${(e as any)?.message || e}`)
+          return fail('account-selection-failed', `Could not select account '${args.account}', so nothing was deployed: ${(e as any)?.message || e}`)
+        }
+        const selected = await plugin.call('udappEnv' as any, 'getSelectedAccount').catch(() => null)
+        if (!sameAddress(selected, args.account)) {
+          return fail('account-selection-failed', `Account ${args.account} could not be selected (Deploy & Run still uses ${selected || 'another account'}), so nothing was deployed.`)
         }
       }
 
@@ -157,13 +226,15 @@ export class DeployContractHandler extends BaseToolHandler {
           compilerArtefact
         )
       } catch (e) {
-        return fail(deployFailureReason(e), `Deployment error: ${e.message || e}`)
+        return fail(deployFailureReason(e), `Deployment of ${args.contractName} ${summarizeRevert(String(e?.message || e))}. Nothing was deployed.`)
       }
 
       const receipt = txReturn?.txResult?.receipt
       if (!receipt) {
         return fail('no-receipt', 'Deployment returned no transaction receipt — the transaction may not have been sent.')
       }
+      const wrongSender = senderMismatch(args.account, txReturn?.txResult)
+      if (wrongSender) return fail('account-selection-failed', wrongSender)
       const result: DeploymentResult = {
         transactionHash: receipt.hash,
         gasUsed: toNumber(receipt.gasUsed),
@@ -321,21 +392,17 @@ export class CallContractHandler extends BaseToolHandler {
       },
       gasLimit: {
         type: 'number',
-        description: 'Gas limit. Omit to use the Deploy & Run value.',
+        description: 'Gas limit. Omit to use the Deploy & Run value (estimated automatically by default). On Remix VM a call that would revert is still sent, so it can be debugged.',
         minimum: 21000
-      },
-      gasPrice: {
-        type: 'string',
-        description: 'in wei'
       },
       value: {
         type: 'string',
-        description: 'ETH value to send',
+        description: 'Wei to send with a payable function.',
         default: '0'
       },
       account: {
         type: 'string',
-        description: 'Account to call from'
+        description: 'Account to send from (one of get_user_accounts). Omit to use the account selected in Deploy & Run. The call fails if this account cannot be used.'
       }
     },
     // `abi` is deliberately not required — see resolveContractAbi.
@@ -392,13 +459,30 @@ export class CallContractHandler extends BaseToolHandler {
         );
       }
       const isView = funcABI.stateMutability === 'view' || funcABI.stateMutability === 'pure';
+      const action = `${args.contractName}.${args.methodName}`
+      if ((args as any).gasPrice !== undefined) {
+        return this.createErrorResult(`gasPrice cannot be set for ${action}: Remix uses the network's current price. Call again without gasPrice; nothing was sent.`)
+      }
+      if (isView && args.value && args.value !== '0') {
+        return this.createErrorResult(`${action} is ${funcABI.stateMutability}, so it cannot receive value. Nothing was sent.`)
+      }
+      if (!isView && args.value && args.value !== '0' && funcABI.stateMutability !== 'payable') {
+        return this.createErrorResult(`${action} is not payable, so it cannot receive value. Nothing was sent.`)
+      }
+      const sender = await resolveSender(plugin, args.account)
+      if (sender.error) return this.createErrorResult(sender.error)
+
+      let value: bigint
+      try { value = BigInt(args.value || '0') } catch { return this.createErrorResult(`value must be a whole number of wei, got '${args.value}'. Nothing was sent.`) }
+      const gasLimit = args.gasLimit
+        ? '0x' + Math.floor(args.gasLimit).toString(16)
+        : await plugin.call('udappDeploy' as any, 'getGasLimit').catch(() => '0x0')
+
       let txReturn
       try {
         await plugin.call('sidePanel', 'showContent', 'udapp' )
-        plugin.emit('setValueRequest', args.value || '0', 'wei')
-        if (args.value && args.value !== '0') {
-          plugin.call('notification', 'toast', `Value of ${formatEther(args.value)} ETH will be sent with the deployment`)
-          await new Promise((resolve) => setTimeout(resolve, 1000)); // Wait a moment for the toast to be seen
+        if (value > BigInt(0)) {
+          plugin.call('notification', 'toast', `${formatEther(value)} ETH will be sent with ${action}`)
         }
         const params = funcABI.type !== 'fallback' ? (args.args? args.args.join(',') : ''): ''
         txReturn = await plugin.call('blockchain', 'runOrCallContractMethod',
@@ -409,21 +493,45 @@ export class CallContractHandler extends BaseToolHandler {
           args.args ? args.args : [],
           args.address,
           params,
-          isView)
+          { value: value.toString(), gasLimit, from: sender.from })
 
       } catch (e) {
-        return this.createErrorResult(`Deployment error: ${e.message}`);
+        // On Remix VM a revert is decoded by Remix (custom errors included); keep that text.
+        return this.createErrorResult(`${isView ? 'Call to' : 'Transaction'} ${action}${sender.from ? ` from ${sender.from}` : ''} ${summarizeRevert(String(e?.message || e))}. Nothing changed on chain.`);
       }
 
-      // TODO: Execute contract call via Remix Run Tab API
-      const receipt = (txReturn.txResult.receipt)
+      const txResult = txReturn?.txResult
+      if (isView) {
+        return this.createSuccessResult({
+          result: txFormat.decodeResponse(txResult?.result, funcABI),
+          transactionHash: txResult?.transactionHash,
+          success: true
+        });
+      }
+      const receipt = txResult?.receipt
+      if (!receipt) {
+        return this.createErrorResult(`${action} returned no transaction receipt; the transaction may not have been sent.`)
+      }
+      if (receipt.status !== 1 && receipt.status !== '0x1' && receipt.status !== true) {
+        return this.createErrorResult(`Transaction ${action} reverted (hash ${receipt.hash || receipt.transactionHash}). Use start_debug_session with this hash to find the failing line.`)
+      }
+      const wrongSender = senderMismatch(sender.from, txResult)
+      if (wrongSender) return this.createErrorResult(wrongSender)
+
+      // Return values come back as raw ABI words; decode them like Deploy & Run does
+      let decoded: any = undefined
+      const raw = toHex(txReturn.returnValue)
+      if (raw && raw !== '0x' && funcABI.outputs?.length) {
+        try { decoded = txFormat.decodeResponse(raw, funcABI) } catch { decoded = undefined }
+      }
       const result: ContractInteractionResult = {
-        result: isView ? txFormat.decodeResponse(txReturn.txResult.result, funcABI) : txReturn.returnValue,
-        transactionHash: isView ? txReturn.txResult.transactionHash : receipt.hash,
-        gasUsed: isView ? 0 : receipt.gasUsed,
-        logs: isView ? undefined : receipt.logs,
-        success: isView ? true : receipt.status === 1 ? true : false
+        result: decoded,
+        transactionHash: receipt.hash || receipt.transactionHash,
+        gasUsed: receipt.gasUsed,
+        logs: receipt.logs,
+        success: true
       };
+      (result as any).from = actualSender(txResult) || sender.from
 
       return this.createSuccessResult(result);
 
@@ -555,11 +663,15 @@ export class SendTransactionHandler extends BaseToolHandler {
       if (!args.to && !args.data) {
         return this.createErrorResult('Pass `to` for a normal transaction, or `data` to deploy bytecode');
       }
+      const sender = await resolveSender(plugin, args.from)
+      if (sender.error) return this.createErrorResult(sender.error)
       const ethersProvider: BrowserProvider = await plugin.call('blockchain', 'web3')
-      const signer = await ethersProvider.getSigner();
-      // The schema says `from` is optional, but this used to reject the call
-      // when it was absent instead of using the selected account.
-      const sendAccount = args.from || await signer.getAddress()
+      // Sign as the requested (or selected) account; a bare getSigner() is account 0, whatever the user picked
+      const signer = await ethersProvider.getSigner(sender.from);
+      const sendAccount = await signer.getAddress()
+      if (sender.from && !sameAddress(sendAccount, sender.from)) {
+        return this.createErrorResult(`Could not sign as ${sender.from} (the provider offered ${sendAccount}), so nothing was sent.`)
+      }
 
       const tx = await signer.sendTransaction({
         from: sendAccount,
@@ -573,6 +685,10 @@ export class SendTransactionHandler extends BaseToolHandler {
 
       // Wait for the transaction to be mined
       const receipt = await tx.wait()
+      if (!receipt) return this.createErrorResult(`Transaction ${tx.hash} was sent but no receipt came back; check it before assuming it went through.`)
+      if (receipt.status !== 1) return this.createErrorResult(`Transaction ${receipt.hash} reverted. Use start_debug_session with this hash to find out why.`)
+      const mined = senderMismatch(sendAccount, { from: receipt.from || tx.from })
+      if (mined) return this.createErrorResult(mined)
       const result = {
         success: true,
         transactionHash: receipt.hash,
@@ -855,14 +971,14 @@ export class SetSelectedAccountHandler extends BaseToolHandler {
     await plugin.call('sidePanel', 'showContent', 'udapp' )
 
     try {
-      // Set the selected account through the udapp plugin
-      await plugin.call('udapp' as any, 'setAccount', args.address);
-      await new Promise((resolve) => setTimeout(resolve, 1000)); // Wait a moment for the change to propagate
+      // udapp does not expose an account setter to remixAI; udappEnv owns the selection
+      await plugin.call('udappEnv' as any, 'setSelectedAccount', args.address);
+      await new Promise((resolve) => setTimeout(resolve, 300)); // let the dropdown state settle
 
       // Verify the account was set
       const selectedAccount = await plugin.call('udappEnv' as any, 'getSelectedAccount');
 
-      if (selectedAccount !== args.address) {
+      if (!sameAddress(selectedAccount, args.address)) {
         return this.createErrorResult(`Failed to set account. Current selected: ${selectedAccount}`);
       }
 

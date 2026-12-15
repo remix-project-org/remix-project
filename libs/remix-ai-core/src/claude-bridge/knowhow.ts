@@ -20,7 +20,7 @@ import { CODE_REVIEWER_SUBAGENT_PROMPT } from '../inferencers/deepagent/prompts/
 import { WEB3_EDUCATOR_SUBAGENT_PROMPT } from '../inferencers/deepagent/prompts/subagents/web3EducatorPrompt'
 import { renderAudienceLabels, renderAudienceTargets } from '../helpers/auditTaxonomy'
 
-export const REMIX_BRIDGE_KNOWHOW_VERSION = '9'
+export const REMIX_BRIDGE_KNOWHOW_VERSION = '10'
 
 export const REMIX_ARGUMENT_FORMATS = `Argument formats for deploy_contract / call_contract / send_transaction:
 - address: 0x + 40 hex chars
@@ -62,7 +62,7 @@ THE USER IN REMIX
 - From Remix they can send you things with "Ask AI" / "Send to Claude" (a compile error, selected code, a failed transaction, a question about a line). New items are attached to your next Remix tool result under "Sent by the user from the Remix IDE": finish the step you are on, then treat them as the user's next request. When the user says "look at what I sent", "this error", "check Remix" or similar, call remix_inbox.
 - Before a transaction on a real network (injected wallet / WalletConnect), tell the user to switch to the Remix tab and confirm in their wallet: the call waits until they do.
 - End a task by telling the user where to see the result in Remix (the file, the Deploy & Run panel, the terminal, the dApp preview).
-- Show, don't only tell: show_on_screen outlines a part of the IDE with a short caption, step by step (data_ids from get_ui_map, or panel: "udapp"). Use it when teaching, when the user asks where something is, and after a step whose result they may not find (the deployed contract, a compile error, a transaction in the terminal). Keep captions to one or two plain sentences and match seconds_per_step to what you say about each step. It only draws; it never clicks.
+- Show, don't only tell: show_on_screen outlines a part of the IDE with a short caption, step by step (data_ids from get_ui_map, or panel: "udapp"). Use it when teaching, when the user asks where something is, and after a step whose result they may not find (the deployed contract, a compile error, a transaction in the terminal). Keep captions to one or two plain sentences. The last step stays until you call it again or clear it, so clear it when you move on. It only draws; it never clicks.
 - If a tool says Claude mode is off, the user switched it off in Remix on purpose: stop using Remix tools and say how to turn it back on.
 
 GUARDRAILS
@@ -71,6 +71,8 @@ GUARDRAILS
 - If a Remix tool fails with a connection, sign-in or plan error, call remix_status and tell the user exactly what it says to do.
 - DApp frontends: use the remix_dapp tool (call it with action "help" first).
 - Drive the UI (get_ui_map, inspect_ui, click_element) only when no dedicated tool exists.
+- The IDE changes with context: some controls only exist in certain states (deployed instances, debugger controls, buttons on a failed transaction). Never describe the interface from memory; after a state change, look again (inspect_ui, get_ui_state, or show_on_screen, which fails when an element is not on screen) before saying something is or is not there.
+- Trust tool results, not intentions: if a tool returns an error, the step did not happen. Say so plainly instead of describing the outcome you expected.
 - Remix also offers ready-made workflows as MCP prompts (audit, gas, debug, deploy, build a dApp, learn). In Claude Code with the Remix plugin, delegate long multi-step jobs to the remix-* sub-agents to keep this conversation small. Audits are the exception: run the coordinator yourself and start one remix-checklist-auditor per checklist in audits/<Contract>/ in parallel (the Remix plugin's audit command describes the steps).`
 
 const REMIX_AGENT_PREAMBLE = `You work inside the user's live Remix IDE through the Remix MCP tools (the "remix" server; in Claude Code their names look like mcp__remix__file_read or mcp__plugin_remix_remix__file_read). The workspace lives in the browser, not on the local disk: never use local file or shell tools for it. Paths are workspace-relative. Start from get_current_file / get_opened_files when the user means "this contract". Your final message goes back to the main conversation: keep it short and name any files you wrote.`

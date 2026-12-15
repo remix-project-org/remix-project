@@ -835,6 +835,22 @@ export class TypeIntoElementHandler extends BaseToolHandler {
 // scroll_element
 // ---------------------------------------------------------------------------
 
+function scrollableAncestor(el: Element): HTMLElement | null {
+  let node: Element | null = el
+  while (node && node !== document.documentElement) {
+    const h = node as HTMLElement
+    const oy = window.getComputedStyle(h).overflowY
+    if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && h.scrollHeight > h.clientHeight + 1) return h
+    node = node.parentElement
+  }
+  return null
+}
+
+function inViewport(el: Element): boolean {
+  const r = el.getBoundingClientRect()
+  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth
+}
+
 interface ScrollArgs { ref?: string; selector?: string; deltaY?: number }
 
 export class ScrollElementHandler extends BaseToolHandler {
@@ -869,11 +885,22 @@ export class ScrollElementHandler extends BaseToolHandler {
     }
 
     if (typeof args.deltaY === 'number') {
-      el.scrollBy({ top: args.deltaY })
-      return this.createSuccessResult(`Scrolled by ${args.deltaY}px. Call inspect_ui again to see what is visible now.`)
+      // The element handed in is often a child of the panel that actually scrolls
+      const box = scrollableAncestor(el)
+      if (!box) return this.createErrorResult(`Nothing scrolled: ${describe(el, false)} is not inside a scrollable area.`)
+      const before = box.scrollTop
+      box.scrollBy({ top: args.deltaY, behavior: 'instant' as ScrollBehavior })
+      const moved = box.scrollTop - before
+      if (Math.abs(moved) < 1) {
+        return this.createErrorResult(`Nothing scrolled: ${describe(box, false)} is already at its ${args.deltaY > 0 ? 'bottom' : 'top'}.`)
+      }
+      return this.createSuccessResult(`Scrolled ${describe(box, false)} by ${Math.round(moved)}px. Call inspect_ui again to see what is visible now.`)
     }
 
-    el.scrollIntoView({ block: 'center' })
+    el.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior })
+    if (!inViewport(el)) {
+      return this.createErrorResult(`${describe(el, false)} is still not visible after scrolling (it may be hidden or in a collapsed panel).`)
+    }
     return this.createSuccessResult(`Scrolled ${describe(el, false)} into view.`)
   }
 }
@@ -994,7 +1021,7 @@ export class OpenFileHandler extends BaseToolHandler {
 // ---------------------------------------------------------------------------
 
 interface ShowStepArg { data_id?: string; ref?: string; panel?: string; caption?: string }
-interface ShowArgs { steps?: ShowStepArg[]; seconds_per_step?: number; dim?: boolean; clear?: boolean }
+interface ShowArgs { steps?: ShowStepArg[]; seconds_per_step?: number; dim?: boolean; clear?: boolean; hold?: boolean }
 
 const MAX_SHOW_STEPS = 12
 const DATA_ID_RE = /^[A-Za-z0-9_\-.:]{1,120}$/
@@ -1002,7 +1029,7 @@ const PANEL_RE = /^[A-Za-z0-9_\-]{1,60}$/
 
 export class ShowOnScreenHandler extends BaseToolHandler {
   name = 'show_on_screen'
-  description = 'Point things out to the user in the Remix IDE: outline an element and show a short caption beside it, one step after the other, like a highlighter. Use it while explaining or teaching ("this is where your deployed contract appears"), and when you did something the user may not follow. Display only: it never clicks or changes anything. Address an element by data_id (from get_ui_map, e.g. "compile-action", "terminalJournal", "verticalIconsKindudapp"), by ref from inspect_ui, or by panel (a side-panel plugin name such as solidity, udapp, filePanel, debugger: the panel is opened and outlined). Returns right away while the steps play; call again to replace them, or with clear: true to remove them.'
+  description = 'Point things out to the user in the Remix IDE: outline an element and show a short caption beside it, one step after the other, like a highlighter. Use it while explaining or teaching ("this is where your deployed contract appears"), and when you did something the user may not follow. Display only: it never clicks or changes anything. Address an element by data_id (from get_ui_map, e.g. "compile-action", "terminalJournal", "verticalIconsKindudapp"), by ref from inspect_ui, or by panel (a side-panel plugin name such as solidity, udapp, filePanel, debugger: the panel is opened and outlined). Fails, and shows nothing, when an element does not exist or is not visible right now: that also tells you whether a control is on screen. Returns right away while the steps play; the last step stays until you replace or clear it.'
   inputSchema = {
     type: 'object',
     properties: {
@@ -1020,7 +1047,8 @@ export class ShowOnScreenHandler extends BaseToolHandler {
           }
         }
       },
-      seconds_per_step: { type: 'number', description: 'Seconds each step stays on screen (1 to 20, default 4). Match it to how long you talk about the step.' },
+      seconds_per_step: { type: 'number', description: 'Seconds each step of a tour stays on screen before the next one (1 to 20, default 6).' },
+      hold: { type: 'boolean', description: 'Keep the last (or only) step on screen until you call show_on_screen again, call it with clear: true, or the user presses Esc. Default true: you may talk about it as long as you need. Set false for a quick timed highlight.' },
       dim: { type: 'boolean', description: 'Dim the rest of the screen to focus attention (default true for several steps, false for one).' },
       clear: { type: 'boolean', description: 'Remove anything currently shown and stop.' }
     }
@@ -1052,7 +1080,10 @@ export class ShowOnScreenHandler extends BaseToolHandler {
     const missing: string[] = []
     for (const step of args.steps || []) {
       if (step.panel) {
-        try { await plugin.call('menuicons', 'select', step.panel) } catch { /* not a panel here */ }
+        try {
+          await plugin.call('menuicons', 'select', step.panel)
+          await new Promise(resolve => setTimeout(resolve, 300)) // let the panel render
+        } catch { /* not a panel here */ }
       }
       let el: Element | null = null
       let what = ''
@@ -1074,16 +1105,19 @@ export class ShowOnScreenHandler extends BaseToolHandler {
       steps.push({ el, caption: step.caption })
     }
 
-    if (!steps.length) {
-      return this.createErrorResult(`Nothing to show: ${missing.join('; ')}. Use get_ui_map for data_ids, or inspect_ui for refs.`)
+    if (missing.length) {
+      // Showing part of a tour would make the narration point at things that are not there
+      return this.createErrorResult(`Nothing was shown. Not on screen right now: ${missing.join('; ')}. The IDE changes with context (some controls only appear in certain states): check with inspect_ui or get_ui_state, open the right panel, then call again.`)
     }
-    const seconds = Math.min(Math.max(Number(args.seconds_per_step) || 4, 1), 20)
+    const seconds = Math.min(Math.max(Number(args.seconds_per_step) || 6, 1), 20)
     const dim = typeof args.dim === 'boolean' ? args.dim : steps.length > 1
-    void pointAt(steps, { msPerStep: seconds * 1000, dim }).catch((e) => remixAILogger.warn('[show_on_screen] failed', e))
-    const total = Math.round(steps.length * seconds)
+    const holdLast = args.hold !== false
+    void pointAt(steps, { msPerStep: seconds * 1000, dim, holdLast }).catch((e) => remixAILogger.warn('[show_on_screen] failed', e))
+    const timed = holdLast ? steps.length - 1 : steps.length
     return this.createSuccessResult(
-      `Showing ${steps.length} step(s) to the user, about ${total} s in all.` +
-      (missing.length ? ` Skipped: ${missing.join('; ')}.` : '')
+      `Showing ${steps.length} step(s) to the user` +
+      (timed > 0 ? `, ${seconds} s each` : '') +
+      (holdLast ? '. The last one stays until you replace or clear it (or the user presses Esc).' : '.')
     )
   }
 }
