@@ -11,7 +11,7 @@ export const HARNESS_ACTION_PREFIX = 'remix_harness:'
 export const CHECKLIST_BATCH_SIZE = 15
 
 /** Checklists audited at the same time. */
-export const CHECKLIST_AUDIT_CONCURRENCY = 3
+export const CHECKLIST_AUDIT_CONCURRENCY = 6
 
 /** The whole-contract pass every run adds beside its checklists, for exploits no checklist names. */
 export const OPEN_ENDED_PASS = 'open_ended'

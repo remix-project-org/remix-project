@@ -251,7 +251,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
           plugin.call('remixAI', 'audit_category_match', {
             contract: { path: matchTarget, skeleton, contractNames: contractNamesByFile[matchTarget] ?? []},
             taxonomy: buildAuditTaxonomy(checklistData as any),
-            maxMatches: 12
+            maxMatches: 25
           }),
           timeout
         ])

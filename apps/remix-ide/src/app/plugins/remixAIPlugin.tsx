@@ -828,7 +828,7 @@ export class RemixAIPlugin extends Plugin {
       if (allowedPaths.length === 0) throw new Error('No audit categories supplied')
       if (!request?.contract?.skeleton?.trim()) throw new Error('No contract source to analyse')
 
-      const maxMatches = Math.min(Math.max(request.maxMatches ?? 12, 1), 20)
+      const maxMatches = Math.min(Math.max(request.maxMatches ?? 25, 1), 25)
       const { system, human } = buildAuditMatchPrompt({ ...request, maxMatches })
       this.traceRouteDecision('audit_category_match', { paths: allowedPaths.length })
 
