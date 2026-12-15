@@ -213,34 +213,25 @@ async function tryFetchOne(urls: string[], fetchCache: FetchCache): Promise<Reso
  * - Passes 'fetchCache' down to all recursive calls to optimize network usage.
  */
 async function crawl(
-  entryUrl: string,
-  pkgName: string,
+  urlsToTry: string[],
   visited: Set<string>,
   fetchCache: FetchCache,
   enqueuePackage: (name: string) => void
 ): Promise<Library[]> {
-  if (visited.has(entryUrl)) return []
-  visited.add(entryUrl)
-
   const out: Library[] = []
   try {
-    // If it's strictly a .d.ts, use it. Otherwise, guess the path.
-    const urlsToTry = /\.d\.[mc]?ts$/.test(entryUrl)
-      ? [entryUrl]
-      : guessDtsFromJs(entryUrl)
-
-    // Fetch content using cache
     const res = await tryFetchOne(urlsToTry, fetchCache)
-    if (!res) return []
+    if (!res || visited.has(res.finalUrl)) return []
 
     const { finalUrl, content } = res
+    visited.add(finalUrl)
     out.push({ filePath: toVirtual(finalUrl), content })
 
     const subPromises: Promise<Library[]>[] = []
 
     const crawlNext = (nextUrl: string) => {
-      // Recurse only if not visited
-      if (!visited.has(nextUrl)) subPromises.push(crawl(nextUrl, pkgName, visited, fetchCache, enqueuePackage))
+      const urls = /\.d\.[mc]?ts$/.test(nextUrl) ? [nextUrl] : guessDtsFromJs(nextUrl)
+      subPromises.push(crawl(urls, visited, fetchCache, enqueuePackage))
     }
 
     // 1. Parse Triple-slash references (/// <reference path="..." />)
@@ -312,25 +303,21 @@ export async function startTypeLoadingProcess(packageName: string): Promise<{ ma
         const pendingDependencies = new Set<string>()
         const enqueuePackage = (p: string) => { if (!visitedPackages.has(p)) pendingDependencies.add(p) }
 
-        const crawlPromises: Promise<Library[]>[] = []
-        for (const [subpath, urls] of Object.entries(exportMap)) {
-          const entryPointUrl = urls[0]
-          if (entryPointUrl) {
-            const pkgNameWithoutVersion = currentPkgName.replace(/@[\^~]?[\d.\w-]+$/, '')
-            const virtualPathKey = subpath === '.' ? pkgNameWithoutVersion : `${pkgNameWithoutVersion}/${subpath.replace('./', '')}`
-
-            subpathMap[virtualPathKey] = entryPointUrl.replace(CDN_BASE, '')
-            // Start crawling (passing fetchCache)
-            crawlPromises.push(crawl(entryPointUrl, currentPkgName, new Set<string>(), fetchCache, enqueuePackage))
-          }
-        }
-
-        const libsArrays = await Promise.all(crawlPromises)
+        const entries = await Promise.all(Object.entries(exportMap).map(async ([subpath, urls]) => ({
+          subpath,
+          libs: await crawl(urls, new Set<string>(), fetchCache, enqueuePackage)
+        })))
+        const pkgNameWithoutVersion = currentPkgName.replace(/@[\^~]?[\d.\w-]+$/, '')
         let totalCollectedFiles = 0
-        libsArrays.forEach(libs => {
+        for (const { subpath, libs } of entries) {
+          const [entryPoint] = libs
+          if (!entryPoint) continue
+
+          const virtualPathKey = subpath === '.' ? pkgNameWithoutVersion : `${pkgNameWithoutVersion}/${subpath.replace('./', '')}`
+          subpathMap[virtualPathKey] = entryPoint.filePath.replace(VIRTUAL_BASE, '')
           collected.push(...libs)
           totalCollectedFiles += libs.length
-        })
+        }
 
         // If package.json exists but no .d.ts files were found, try @types fallback
         if (totalCollectedFiles === 0 && !attemptedTypesFallback) {
