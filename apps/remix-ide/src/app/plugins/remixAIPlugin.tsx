@@ -522,6 +522,12 @@ export class RemixAIPlugin extends Plugin {
       await this.refreshMCPServersOnAuthChange(authState);
     });
 
+    // Access tokens live a few minutes and a refresh only emits tokenRefreshed, so the
+    // Claude bridge relay must get each new token or it sees the tab as signed out.
+    this.on('auth', 'tokenRefreshed', () => {
+      void this.claudeBridge.onAuthChanged()
+    });
+
     const allTools = await this.mcpInferencer?.getAllTools();
     remixAILogger.log('[RemixAI Plugin] MCP tools available after wait:', allTools);
 
