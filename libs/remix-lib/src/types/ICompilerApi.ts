@@ -33,7 +33,7 @@ export interface ICompilerApi {
     onSessionSwitched: () => void
     onContentChanged: () => void
     /** Set by the compiler panel: config file + pragma version step, run before every compile */
-    beforeCompile?: (fileName: string) => Promise<void>
+    beforeCompile?: (fileName: string, options?: { viaIR?: boolean }) => Promise<void>
     onFileClosed: (name: string) => void
 
     resolveContentAndSave: (url: string) => Promise<string>

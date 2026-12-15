@@ -28,7 +28,7 @@ export const CompilerApiMixin = (Base) => class extends Base {
   onSessionSwitched: () => void
   onContentChanged: () => void
   /** Set by the compiler panel: config file + pragma version step of its Compile button, run before every compile */
-  beforeCompile?: (fileName: string) => Promise<void>
+  beforeCompile?: (fileName: string, options?: { viaIR?: boolean }) => Promise<void>
   onFileClosed: (name: string) => void
   statusChanged: (data: { key: string | number, title?: string, type?: string }) => void
 
@@ -139,14 +139,14 @@ export const CompilerApiMixin = (Base) => class extends Base {
    * This function is used by remix-plugin compiler API.
    * @param {string} fileName to compile
    */
-  compile (fileName) {
-    return this.compileWithPanelSteps(fileName)
+  compile (fileName, options?: { viaIR?: boolean }) {
+    return this.compileWithPanelSteps(fileName, options)
   }
 
   // Shared by plugin calls and Ctrl/Cmd+S (compile() is overridden by the plugin to toast the caller).
-  async compileWithPanelSteps (fileName) {
+  async compileWithPanelSteps (fileName, options?: { viaIR?: boolean }) {
     this.currentFile = fileName
-    if (this.beforeCompile) await this.beforeCompile(fileName)
+    if (this.beforeCompile) await this.beforeCompile(fileName, options)
     let type = 'remix'
     if (await this.getAppParameter('hardhat-compilation')) type = 'hardhat'
     else if (await this.getAppParameter('truffle-compilation')) type = 'truffle'

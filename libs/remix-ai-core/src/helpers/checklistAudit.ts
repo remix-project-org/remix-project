@@ -10,6 +10,9 @@ export const HARNESS_ACTION_PREFIX = 'remix_harness:'
 /** Above this many items a checklist is audited in batches, merged into one report. */
 export const CHECKLIST_BATCH_SIZE = 15
 
+/** Reports sent to one summary call; more are summarized in groups first, so the prompt stays inside the context window. */
+export const SUMMARY_GROUP_SIZE = 8
+
 /** Checklists audited at the same time. */
 export const CHECKLIST_AUDIT_CONCURRENCY = 6
 
@@ -236,7 +239,14 @@ export async function runChecklistAudit(job: ChecklistAuditJob, io: ChecklistAud
   try {
     const reports = await Promise.all(passes.map(async c => `## ${reportPath(job, c)}\n\n${await io.readFile(reportPath(job, c))}`))
     const served = new Set<string>()
-    const summary = answerText(await io.summarize(reports.join('\n\n---\n\n')), served)
+    const summarizeAll = async (parts: string[]): Promise<string> => {
+      if (parts.length <= SUMMARY_GROUP_SIZE) return answerText(await io.summarize(parts.join('\n\n---\n\n')), served)
+      const groups: string[][] = []
+      for (let i = 0; i < parts.length; i += SUMMARY_GROUP_SIZE) groups.push(parts.slice(i, i + SUMMARY_GROUP_SIZE))
+      const partials = await Promise.all(groups.map(async g => answerText(await io.summarize(g.join('\n\n---\n\n')), served)))
+      return summarizeAll(partials.map((s, i) => `## Part ${i + 1} of ${partials.length}\n\n${s}`))
+    }
+    const summary = await summarizeAll(reports)
     if (!summary) throw new Error('empty summary')
     const path = summaryPath(job)
     await io.writeFile(path, `# Audit Summary — ${job.contract}\n\n` + modelLine(job, served) + summary)

@@ -122,9 +122,9 @@ export default class CompileTab extends CompilerApiMixin(ViewPlugin) { // implem
     }
   }
 
-  compile(fileName) {
+  compile(fileName, options) {
     if (!isNative(this.currentRequest.from)) this.call('notification', 'toast', compileToastMsg(this.currentRequest.from, fileName))
-    return super.compile(fileName)
+    return super.compile(fileName, options)
   }
 
   compileFile(event) {

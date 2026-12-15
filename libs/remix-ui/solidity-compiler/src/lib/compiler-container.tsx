@@ -349,9 +349,10 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
   }
 
   // Load solc compiler version according to pragma in contract file
-  const _setCompilerVersionFromPragma = (filename: string) => {
-    if (solJsonBinData && !solJsonBinData.selectorList) return
-    api.readFile(filename).then((data) => {
+  /** Resolves once the compiler for the file's pragma is loaded (or after 30s), so the compile does not run on the old one. */
+  const _setCompilerVersionFromPragma = (filename: string): Promise<void> => {
+    if (solJsonBinData && !solJsonBinData.selectorList) return Promise.resolve()
+    return api.readFile(filename).then(async (data) => {
       if (!data) return
       const pragmaArr = data.match(/(pragma solidity (.+?);)/g)
       if (pragmaArr && pragmaArr.length === 1) {
@@ -374,10 +375,20 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
           if (state.selectedVersion !== compilerPath) {
             // @ts-ignore
             api.call('notification', 'toast', intl.formatMessage({ id: 'solidity.toastMessage' }, { version: _retrieveVersion(compilerPath) }))
+            const loaded = new Promise<void>((resolve) => {
+              const done = () => {
+                clearTimeout(timer)
+                compileTabLogic.compiler.event.unregister('compilerLoaded', done)
+                resolve()
+              }
+              const timer = setTimeout(done, 30000)
+              compileTabLogic.compiler.event.register('compilerLoaded', done)
+            })
             setState((prevState) => {
               return { ...prevState, selectedVersion: compilerPath }
             })
             _updateVersionSelector(compilerPath)
+            await loaded
           }
         }
       }
@@ -499,7 +510,7 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
     trackMatomoEvent({ category: 'compilerContainer', action: 'compile', name: currentFile, isClick: true })
 
     if (state.useFileConfiguration) await createNewConfigFile()
-    _setCompilerVersionFromPragma(currentFile)
+    await _setCompilerVersionFromPragma(currentFile)
     let externalCompType = 'remix'
     if (hhCompilation) externalCompType = 'hardhat'
     else if (truffleCompilation) externalCompType = 'truffle'
@@ -520,9 +531,16 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
 
   // Editor button and Ctrl/Cmd+S compile through the api; reassigned each render so it sees the current state.
   useEffect(() => {
-    api.beforeCompile = async (fileName) => {
-      if (state.useFileConfiguration) await createNewConfigFile()
-      _setCompilerVersionFromPragma(fileName)
+    api.beforeCompile = async (fileName, options) => {
+      // A failing step (e.g. an invalid remix.config.json) must not stop the compile: say so and go on.
+      try {
+        // Asked for by the audit: Stack too deep fails it otherwise. Same switch as the toggle (also sets the optimizer and config).
+        if (options?.viaIR && !state.viaIR) await handleViaIRChange(true, false)
+        if (state.useFileConfiguration) await createNewConfigFile()
+        await _setCompilerVersionFromPragma(fileName)
+      } catch (e) {
+        ;(api as any).call('notification', 'toast', `Compiler setup skipped: ${e?.message || e}`)
+      }
     }
   })
 
@@ -767,7 +785,7 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
     }
   }
 
-  const handleViaIRChange = async (checked: boolean) => {
+  const handleViaIRChange = async (checked: boolean, recompile = true) => {
     trackMatomoEvent({ category: 'compilerContainer', action: 'viaIR', name: checked ? 'enabled' : 'disabled', isClick: true })
     api.setAppParameter('viaIR', checked)
     compileTabLogic.setViaIR(checked)
@@ -775,7 +793,7 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
     // viaIR is run with the optimizer on, as in remix.config.json.
     if (checked && !state.optimize) handleOptimizeChange(true)
     await syncViaIRToConfig(checked)
-    if (state.autoCompile) compile()
+    if (recompile && state.autoCompile) compile()
   }
 
   const handleOptimizeChange = (value) => {

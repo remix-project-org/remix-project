@@ -719,7 +719,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
         }
         watchdog = setTimeout(done, AUDIT_COMPILE_TIMEOUT_MS)
         plugin.on('solidity', 'compilationFinished', done)
-        Promise.resolve(plugin.call('solidity', 'compile', targetPath)).catch(done)
+        Promise.resolve(plugin.call('solidity', 'compile', targetPath, { viaIR: true })).catch(done)
       })
 
       if (await artefactReady()) return { ok: true }
