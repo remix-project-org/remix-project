@@ -709,7 +709,6 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
       await new Promise<void>((resolve) => {
         let settled = false
         let watchdog: ReturnType<typeof setTimeout> | null = null
-        let onFinished: (file?: string) => void
         const done = () => {
           if (settled) return
           settled = true
@@ -719,7 +718,7 @@ export function RemixUiChecklistExplorerModal(props: RemixUiChecklistExplorerMod
         }
         watchdog = setTimeout(done, AUDIT_COMPILE_TIMEOUT_MS)
         // Only this file's compile counts: with auto-compile on, another file's would end the wait early.
-        onFinished = (file?: string) => { if (file && file.replace(/^\//, '') !== targetPath.replace(/^\//, '')) return; done() }
+        const onFinished = (file?: string) => { if (file && file.replace(/^\//, '') !== targetPath.replace(/^\//, '')) return; done() }
         plugin.on('solidity', 'compilationFinished', onFinished)
         Promise.resolve(plugin.call('solidity', 'compile', targetPath, { viaIR: true })).catch(done)
       })
