@@ -48,6 +48,12 @@ export interface IMCPTool {
 export interface IMCPToolCall {
   name: string;
   arguments?: Record<string, any>;
+  /** Caller identity, e.g. 'claude-bridge'. */
+  sessionId?: string;
+  /** Requests per minute for this caller. */
+  requestsPerMinute?: number;
+  /** The caller already asked the user to approve this call. */
+  approvedByCaller?: boolean;
 }
 
 export interface IMCPToolResult {

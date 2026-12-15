@@ -30,6 +30,8 @@ export interface ToolApprovalRequest {
   timestamp: number
   /** Set for `screen_capture` only — drives the consent card. */
   consent?: ScreenCaptureConsentInfo
+  /** Who is asking. 'claude-bridge' requests come from the user's own Claude Code, not the in-app agent run. */
+  origin?: 'agent' | 'claude-bridge'
 }
 
 export interface ToolApprovalResponse {
@@ -135,6 +137,12 @@ const SAFE_TOOLS = new Set([
   // --- Tutorials (read-only) ---
   'tutorials_list', 'start_tutorial',
 
+  // --- Catalogues behind the template and audit-checklist dialogs (read-only) ---
+  'list_workspace_templates', 'list_audit_checklists',
+
+  // --- Workspace list/search and git status (read-only) ---
+  'list_workspaces', 'search_workspace', 'git_status',
+
   // --- AMP (read-only queries) ---
   'amp_query', 'amp_dataset_manifest',
 
@@ -142,7 +150,7 @@ const SAFE_TOOLS = new Set([
   // `capture_ui_screenshot` is deliberately NOT here: it reads the screen the
   // same way, but it ships a picture of the user's editor to a model provider.
   // That needs consent, not a risk score — see CONSENT_TOOLS.
-  'inspect_ui', 'get_ui_state', 'get_ui_map', 'scroll_element',
+  'inspect_ui', 'get_ui_state', 'get_ui_map', 'scroll_element', 'show_on_screen',
 
   // --- DApp generation/update setup ---
   // update_dapp only prepares the target workspace and returns file-edit instructions.
@@ -190,6 +198,21 @@ const TOOL_METADATA: Record<string, { category: ToolCategory; risk: ToolRisk }> 
   // Changes a setting the user chose and can change what their usage costs, so
   // the approval modal is the confirmation step on the agent-driven path.
   switch_model:     { category: 'other', risk: 'medium' },
+  // A new workspace never touches existing files; it only switches to it.
+  create_workspace: { category: 'other', risk: 'low' },
+  // Writes generated checklists under audits/<Contract>/ only.
+  save_audit_checklists: { category: 'file_write', risk: 'low' },
+  // Only changes which workspace is open; no files change.
+  switch_workspace: { category: 'other', risk: 'low' },
+  // Local git operations; nothing leaves the browser. Checkout refuses on a dirty tree.
+  git_init:         { category: 'other', risk: 'low' },
+  git_commit:       { category: 'other', risk: 'low' },
+  git_checkout:     { category: 'other', risk: 'low' },
+  // Talk to the remote: pull rewrites workspace files, push publishes the user's code.
+  git_pull:         { category: 'file_write', risk: 'medium' },
+  git_push:         { category: 'other', risk: 'medium' },
+  // Runs in the Remix VM; only writes the remix-tests helper libraries.
+  run_unit_tests:   { category: 'other', risk: 'low' },
 }
 
 /**

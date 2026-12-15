@@ -554,6 +554,7 @@ export const DebugLayout = ({
       <div key={scope.scopeId}>
         <div
           className={`call-trace-item ${isSelected ? 'selected' : ''} ${scope.isSenderNode ? 'sender-node' : ''}`}
+          data-id={isSelected ? 'callTraceSelectedRow' : `callTraceRow-${scope.scopeId}`}
           onClick={() => {
             // Don't handle clicks on synthetic sender node
             if (scope.isSenderNode) {
@@ -669,6 +670,8 @@ export const DebugLayout = ({
                     <CustomTooltip tooltipText={intl.formatMessage({ id: 'debugger.jumpInto' })} tooltipId={`jump-into-${scope.scopeId}`} placement="top">
                       <button
                         className="jump-debug-btn"
+                        data-id={isSelected ? 'callTraceJumpInto' : `callTraceJumpInto-${scope.scopeId}`}
+                        aria-label={intl.formatMessage({ id: 'debugger.jumpInto' })}
                         onClick={(e) => {
                           e.stopPropagation()
                           trackMatomoEvent({ category: 'debugger', action: 'jumpButtonCallTrace', value: `jumpInto clicked`, isClick: true })
@@ -688,6 +691,8 @@ export const DebugLayout = ({
                       <CustomTooltip tooltipText={intl.formatMessage({ id: 'debugger.jumpEnd' })} tooltipId={`jump-end-${scope.scopeId}`} placement="top">
                         <button
                           className="jump-debug-btn"
+                          data-id={isSelected ? 'callTraceJumpEnd' : `callTraceJumpEnd-${scope.scopeId}`}
+                          aria-label={intl.formatMessage({ id: 'debugger.jumpEnd' })}
                           onClick={(e) => {
                             e.stopPropagation()
                             trackMatomoEvent({ category: 'debugger', action: 'jumpButtonCallTrace', value: `jumpEnd clicked`, isClick: true })
@@ -702,6 +707,8 @@ export const DebugLayout = ({
                       <CustomTooltip tooltipText={intl.formatMessage({ id: 'debugger.jumpOver' })} tooltipId={`jump-over-${scope.scopeId}`} placement="top">
                         <button
                           className="jump-debug-btn"
+                          data-id={isSelected ? 'callTraceJumpOver' : `callTraceJumpOver-${scope.scopeId}`}
+                          aria-label={intl.formatMessage({ id: 'debugger.jumpOver' })}
                           onClick={(e) => {
                             e.stopPropagation()
                             trackMatomoEvent({ category: 'debugger', action: 'jumpButtonCallTrace', value: `jumpOver clicked`, isClick: true })
@@ -719,6 +726,8 @@ export const DebugLayout = ({
                     <CustomTooltip tooltipText={intl.formatMessage({ id: 'debugger.jumpOutTooltip' })} tooltipId={`jump-out-${scope.scopeId}`} placement="top">
                       <button
                         className="jump-debug-btn"
+                        data-id={isSelected ? 'callTraceJumpOut' : `callTraceJumpOut-${scope.scopeId}`}
+                        aria-label={intl.formatMessage({ id: 'debugger.jumpOutTooltip' })}
                         onClick={(e) => {
                           e.stopPropagation()
                           trackMatomoEvent({ category: 'debugger', action: 'jumpButtonCallTrace', value: `jumpOut clicked`, isClick: true })

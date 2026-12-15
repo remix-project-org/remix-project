@@ -182,6 +182,7 @@ export const DebuggerCallStack = ({ plugin }: DebuggerCallStackProps) => {
       <div key={scope.scopeId}>
         <div
           className="call-stack-item"
+          data-id={`execTraceRow-${scope.scopeId}`}
           onClick={() => {
             trackMatomoEvent({ category: 'debugger', action: 'jumpButtonExecTrace', value: `Execution item clicked`, isClick: true })
             handleExecutionItemClick(scope)
@@ -263,6 +264,8 @@ export const DebuggerCallStack = ({ plugin }: DebuggerCallStackProps) => {
                     <CustomTooltip tooltipText="Jump Into" tooltipId={`jump-into-exec-${scope.scopeId}`} placement="top">
                       <button
                         className="jump-debug-btn"
+                        data-id={`execTraceJumpInto-${scope.scopeId}`}
+                        aria-label="Jump Into"
                         onClick={(e) => {
                           e.stopPropagation()
                           trackMatomoEvent({ category: 'debugger', action: 'jumpButtonExecTrace', value: `Jump Into clicked`, isClick: true })
@@ -279,6 +282,8 @@ export const DebuggerCallStack = ({ plugin }: DebuggerCallStackProps) => {
                       <CustomTooltip tooltipText="Jump End" tooltipId={`jump-end-exec-${scope.scopeId}`} placement="top">
                         <button
                           className="jump-debug-btn"
+                        data-id={`execTraceJumpEnd-${scope.scopeId}`}
+                        aria-label="Jump End"
                           onClick={(e) => {
                             e.stopPropagation()
                             trackMatomoEvent({ category: 'debugger', action: 'jumpButtonExecTrace', value: `Jump End clicked`, isClick: true })
@@ -291,6 +296,8 @@ export const DebuggerCallStack = ({ plugin }: DebuggerCallStackProps) => {
                       <CustomTooltip tooltipText="Jump Over" tooltipId={`jump-over-exec-${scope.scopeId}`} placement="top">
                         <button
                           className="jump-debug-btn"
+                        data-id={`execTraceJumpOver-${scope.scopeId}`}
+                        aria-label="Jump Over"
                           onClick={(e) => {
                             e.stopPropagation()
                             trackMatomoEvent({ category: 'debugger', action: 'jumpButtonExecTrace', value: `Jump Over clicked`, isClick: true })
@@ -306,6 +313,8 @@ export const DebuggerCallStack = ({ plugin }: DebuggerCallStackProps) => {
                     <CustomTooltip tooltipText="Jump Out" tooltipId={`jump-out-exec-${scope.scopeId}`} placement="top">
                       <button
                         className="jump-debug-btn"
+                        data-id={`execTraceJumpOut-${scope.scopeId}`}
+                        aria-label="Jump Out"
                         onClick={(e) => {
                           e.stopPropagation()
                           trackMatomoEvent({ category: 'debugger', action: 'jumpButtonExecTrace', value: `Jump Out clicked`, isClick: true })

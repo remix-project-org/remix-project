@@ -291,12 +291,12 @@ export default class Filepanel extends ViewPlugin {
     })
   }
 
-  createWorkspace(workspaceName, workspaceTemplateName, isEmpty) {
+  createWorkspace(workspaceName, workspaceTemplateName, isEmpty, opts) {
     return new Promise((resolve, reject) => {
       this.emit('createWorkspaceReducerEvent', workspaceName, workspaceTemplateName, isEmpty, (err, data) => {
         if (err) reject(err)
         else resolve(data || true)
-      })
+      }, false, opts)
     }, false)
   }
 

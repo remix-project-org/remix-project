@@ -29,8 +29,8 @@ export const listenOnPluginEvents = (filePanelPlugin) => {
     populateWorkspace(workspaceTemplateName, opts, isEmpty, cb)
   })
 
-  plugin.on('filePanel', 'createWorkspaceReducerEvent', (name: string, workspaceTemplateName: WorkspaceTemplate, isEmpty = false, cb: (err: Error, result?: string | number | boolean | Record<string, any>) => void, isGitRepo: boolean) => {
-    createWorkspace(name, workspaceTemplateName, null, isEmpty, cb, isGitRepo)
+  plugin.on('filePanel', 'createWorkspaceReducerEvent', (name: string, workspaceTemplateName: WorkspaceTemplate, isEmpty = false, cb: (err: Error, result?: string | number | boolean | Record<string, any>) => void, isGitRepo: boolean, opts?: any) => {
+    createWorkspace(name, workspaceTemplateName, opts || null, isEmpty, cb, isGitRepo)
   })
 
   plugin.on('filePanel', 'renameWorkspaceReducerEvent', (oldName: string, workspaceName: string, cb: (err: Error, result?: string | number | boolean | Record<string, any>) => void) => {

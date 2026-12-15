@@ -7,6 +7,7 @@ import { screenshotBuffer, screenshotMarker } from '../../inferencers/deepagent/
 import { screenshotConsent } from '../../inferencers/deepagent/screenshotConsent'
 import { captureElementPng, defaultCaptureTarget, findOpenOverlay, annotatePngWithMarks, ElementMark, thumbnailDataUrl, previewDataUrl, downscaleDataUrl, MODEL_MAX_EDGE } from '../../helpers/domCapture'
 import remixUiMap from '../context/remixUiMap.json'
+import { pointAt, clearPointer, isShown, isCovered, PointerStep } from '../../helpers/screenPointer'
 
 /**
  * Lets the assistant see and drive the Remix IDE surface the user is looking at.
@@ -834,6 +835,22 @@ export class TypeIntoElementHandler extends BaseToolHandler {
 // scroll_element
 // ---------------------------------------------------------------------------
 
+function scrollableAncestor(el: Element): HTMLElement | null {
+  let node: Element | null = el
+  while (node && node !== document.documentElement) {
+    const h = node as HTMLElement
+    const oy = window.getComputedStyle(h).overflowY
+    if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && h.scrollHeight > h.clientHeight + 1) return h
+    node = node.parentElement
+  }
+  return null
+}
+
+function inViewport(el: Element): boolean {
+  const r = el.getBoundingClientRect()
+  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth
+}
+
 interface ScrollArgs { ref?: string; selector?: string; deltaY?: number }
 
 export class ScrollElementHandler extends BaseToolHandler {
@@ -868,11 +885,22 @@ export class ScrollElementHandler extends BaseToolHandler {
     }
 
     if (typeof args.deltaY === 'number') {
-      el.scrollBy({ top: args.deltaY })
-      return this.createSuccessResult(`Scrolled by ${args.deltaY}px. Call inspect_ui again to see what is visible now.`)
+      // The element handed in is often a child of the panel that actually scrolls
+      const box = scrollableAncestor(el)
+      if (!box) return this.createErrorResult(`Nothing scrolled: ${describe(el, false)} is not inside a scrollable area.`)
+      const before = box.scrollTop
+      box.scrollBy({ top: args.deltaY, behavior: 'instant' as ScrollBehavior })
+      const moved = box.scrollTop - before
+      if (Math.abs(moved) < 1) {
+        return this.createErrorResult(`Nothing scrolled: ${describe(box, false)} is already at its ${args.deltaY > 0 ? 'bottom' : 'top'}.`)
+      }
+      return this.createSuccessResult(`Scrolled ${describe(box, false)} by ${Math.round(moved)}px. Call inspect_ui again to see what is visible now.`)
     }
 
-    el.scrollIntoView({ block: 'center' })
+    el.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior })
+    if (!inViewport(el)) {
+      return this.createErrorResult(`${describe(el, false)} is still not visible after scrolling (it may be hidden or in a collapsed panel).`)
+    }
     return this.createSuccessResult(`Scrolled ${describe(el, false)} into view.`)
   }
 }
@@ -988,6 +1016,117 @@ export class OpenFileHandler extends BaseToolHandler {
 // Registration
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// show_on_screen
+// ---------------------------------------------------------------------------
+
+interface ShowStepArg { data_id?: string; ref?: string; panel?: string; caption?: string }
+interface ShowArgs { steps?: ShowStepArg[]; seconds_per_step?: number; dim?: boolean; clear?: boolean; hold?: boolean }
+
+const MAX_SHOW_STEPS = 12
+const DATA_ID_RE = /^[A-Za-z0-9_\-.:]{1,120}$/
+const PANEL_RE = /^[A-Za-z0-9_\-]{1,60}$/
+
+export class ShowOnScreenHandler extends BaseToolHandler {
+  name = 'show_on_screen'
+  description = 'Point things out to the user in the Remix IDE: outline an element and show a short caption beside it, one step after the other, like a highlighter. Use it while explaining or teaching ("this is where your deployed contract appears"), and when you did something the user may not follow. Display only: it never clicks or changes anything. Address an element by data_id (from get_ui_map, e.g. "compile-action", "terminalJournal", "verticalIconsKindudapp"), by ref from inspect_ui, or by panel (a side-panel plugin name such as solidity, udapp, filePanel, debugger: the panel is opened and outlined). Fails, and shows nothing, when an element does not exist or is not visible right now: that also tells you whether a control is on screen. Returns right away while the steps play; the last step stays until you replace or clear it.'
+  inputSchema = {
+    type: 'object',
+    properties: {
+      steps: {
+        type: 'array',
+        maxItems: MAX_SHOW_STEPS,
+        description: 'What to show, in order. Each step: one of data_id, ref or panel (data_id or ref wins over panel; panel alone outlines the whole panel), plus a caption of one or two short sentences in plain text.',
+        items: {
+          type: 'object',
+          properties: {
+            data_id: { type: 'string', description: 'data-id of the element, as listed by get_ui_map.' },
+            ref: { type: 'string', description: 'Element ref from the latest inspect_ui, e.g. "e12".' },
+            panel: { type: 'string', description: 'Side-panel plugin to open first, e.g. "udapp".' },
+            caption: { type: 'string', description: 'What the user is looking at, in plain text (no HTML or markdown).' }
+          }
+        }
+      },
+      seconds_per_step: { type: 'number', description: 'Seconds each step of a tour stays on screen before the next one (1 to 20, default 6).' },
+      hold: { type: 'boolean', description: 'Keep the last (or only) step on screen until you call show_on_screen again, call it with clear: true, or the user presses Esc. Default true: you may talk about it as long as you need. Set false for a quick timed highlight.' },
+      dim: { type: 'boolean', description: 'Dim the rest of the screen to focus attention (default true for several steps, false for one).' },
+      clear: { type: 'boolean', description: 'Remove anything currently shown and stop.' }
+    }
+  }
+
+  getPermissions(): string[] { return ['ui:read'] }
+
+  validate(args: ShowArgs): boolean | string {
+    if (args?.clear) return true
+    if (!Array.isArray(args?.steps) || args.steps.length === 0) return 'Give steps (at least one), or clear: true.'
+    if (args.steps.length > MAX_SHOW_STEPS) return `At most ${MAX_SHOW_STEPS} steps per call.`
+    for (const step of args.steps) {
+      if (!step || (!step.data_id && !step.ref && !step.panel)) return 'Each step needs data_id, ref or panel.'
+      if (step.data_id && !DATA_ID_RE.test(step.data_id)) return `Invalid data_id "${step.data_id}".`
+      if (step.panel && !PANEL_RE.test(step.panel)) return `Invalid panel "${step.panel}".`
+    }
+    return true
+  }
+
+  async execute(args: ShowArgs, plugin: Plugin): Promise<IMCPToolResult> {
+    const domError = requireDom()
+    if (domError) return this.createErrorResult(domError)
+    if (args.clear) {
+      clearPointer()
+      return this.createSuccessResult('Cleared.')
+    }
+
+    const steps: PointerStep[] = []
+    const missing: string[] = []
+    for (const step of args.steps || []) {
+      if (step.panel) {
+        try {
+          await plugin.call('menuicons', 'select', step.panel)
+          await new Promise(resolve => setTimeout(resolve, 300)) // let the panel render
+        } catch { /* not a panel here */ }
+      }
+      let el: Element | null = null
+      let what = ''
+      if (step.ref) {
+        el = resolveRef(step.ref)
+        what = `ref ${step.ref}`
+      } else if (step.data_id) {
+        el = document.querySelector(`[data-id="${CSS.escape(step.data_id)}"]`)
+        what = `data_id ${step.data_id}`
+      } else if (step.panel) {
+        el = document.querySelector('[data-id="remixIdeSidePanel"]') || document.getElementById('side-panel')
+        what = `panel ${step.panel}`
+      }
+      if (el && isUserOnly(el)) el = null
+      if (!el || !isShown(el)) {
+        missing.push(what + (el ? ' (not visible: open its panel first, e.g. with panel)' : ' (not found)'))
+        continue
+      }
+      ;(el as HTMLElement).scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      if (isCovered(el)) {
+        missing.push(what + ' (covered by a dialog or popup: ask the user to close it)')
+        continue
+      }
+      steps.push({ el, caption: step.caption })
+    }
+
+    if (missing.length) {
+      // Showing part of a tour would make the narration point at things that are not there
+      return this.createErrorResult(`Nothing was shown. Not on screen right now: ${missing.join('; ')}. The IDE changes with context (some controls only appear in certain states): check with inspect_ui or get_ui_state, open the right panel, then call again.`)
+    }
+    const seconds = Math.min(Math.max(Number(args.seconds_per_step) || 6, 1), 20)
+    const dim = typeof args.dim === 'boolean' ? args.dim : steps.length > 1
+    const holdLast = args.hold !== false
+    void pointAt(steps, { msPerStep: seconds * 1000, dim, holdLast }).catch((e) => remixAILogger.warn('[show_on_screen] failed', e))
+    const timed = holdLast ? steps.length - 1 : steps.length
+    return this.createSuccessResult(
+      `Showing ${steps.length} step(s) to the user` +
+      (timed > 0 ? `, ${seconds} s each` : '') +
+      (holdLast ? '. The last one stays until you replace or clear it (or the user presses Esc).' : '.')
+    )
+  }
+}
+
 /**
  * These tools operate on the screen the user is looking at *right now*, so they
  * belong to the main agent rather than a subagent: the element refs handed out
@@ -1003,7 +1142,8 @@ export const UI_AUTOMATION_TOOL_NAMES = [
   'open_file',
   'click_element',
   'type_into_element',
-  'scroll_element'
+  'scroll_element',
+  'show_on_screen'
 ] as const
 
 export function createUIAutomationTools(): RemixToolDefinition[] {
@@ -1015,7 +1155,8 @@ export function createUIAutomationTools(): RemixToolDefinition[] {
     new OpenFileHandler(),
     new ClickElementHandler(),
     new TypeIntoElementHandler(),
-    new ScrollElementHandler()
+    new ScrollElementHandler(),
+    new ShowOnScreenHandler()
   ]
 
   return handlers.map((handler) => ({

@@ -61,15 +61,38 @@ export class StartDebugSessionHandler extends BaseToolHandler {
 
   async execute(args: DebugSessionArgs, plugin: Plugin): Promise<IMCPToolResult> {
     try {
-      await plugin.call('debugger', 'debug', args.transactionHash)
-      // Mock debug session creation
+      // The debugger only starts once its panel is rendered, so open it first
+      await plugin.call('menuicons', 'select', 'debugger')
+      let started = false
+      let lastError: any
+      for (let i = 0; i < 10 && !started; i++) {
+        try {
+          await plugin.call('debugger', 'debug', args.transactionHash)
+          started = true
+        } catch (e) {
+          lastError = e
+          if (!/panel is not open/i.test(String(e?.message || e))) break
+          await new Promise(resolve => setTimeout(resolve, 300))
+        }
+      }
+      if (!started) return this.createErrorResult(`No debug session was started: ${lastError?.message || lastError}`)
+      // Loading the trace happens after the call returns; wait until the session is on screen
+      if (typeof document !== 'undefined') {
+        let shown = false
+        for (let i = 0; i < 50 && !shown; i++) {
+          await new Promise(resolve => setTimeout(resolve, 300))
+          shown = !!document.querySelector('[data-id="callTraceHeader"]')
+        }
+        if (!shown) {
+          return this.createErrorResult('The debugger did not finish loading this transaction within 15 s. The Debugger panel shows the reason (for example a transaction that is not on this network).')
+        }
+      }
       const result: DebugSessionResult = {
         success: true,
         transactionHash: args.transactionHash,
         status: 'started',
         createdAt: new Date().toISOString()
       };
-      plugin.call('menuicons', 'select', 'debugger')
       return this.createSuccessResult(result);
 
     } catch (error) {

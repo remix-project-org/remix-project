@@ -688,7 +688,7 @@ export class Blockchain extends Plugin {
     return txlistener
   }
 
-  async runOrCallContractMethod(contractName, contractAbi, funABI, contract, value, address, callType, sendParams?: { value: string, gasLimit: string, quotedFee?: QuotedFee }) {
+  async runOrCallContractMethod(contractName, contractAbi, funABI, contract, value, address, callType, sendParams?: { value: string, gasLimit: string, quotedFee?: QuotedFee, from?: string }) {
     // contractsDetails is used to resolve libraries
     const data = await txFormat.buildData(
       contractName,
@@ -717,7 +717,7 @@ export class Blockchain extends Plugin {
       data.contract = contract
 
       // Apply send parameters if provided
-      if (sendParams) {
+      if (sendParams && typeof sendParams === 'object') {
         // @ts-ignore
         data.value = sendParams.value
         // @ts-ignore
@@ -727,7 +727,9 @@ export class Blockchain extends Plugin {
       }
     }
     const useCall = funABI.stateMutability === 'view' || funABI.stateMutability === 'pure'
-    const result = await this.runTx({ to: address, data, useCall })
+    // An explicit sender (the AI tools pass one) wins over the account selected in Deploy & Run
+    const from = sendParams && typeof sendParams === 'object' && sendParams.from ? sendParams.from : undefined
+    const result = await this.runTx({ to: address, data, useCall, from })
     const { txResult, address: _address, returnValue } = result
 
     return { txResult, address: _address, returnValue }
