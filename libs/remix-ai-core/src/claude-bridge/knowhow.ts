@@ -20,7 +20,7 @@ import { CODE_REVIEWER_SUBAGENT_PROMPT } from '../inferencers/deepagent/prompts/
 import { WEB3_EDUCATOR_SUBAGENT_PROMPT } from '../inferencers/deepagent/prompts/subagents/web3EducatorPrompt'
 import { renderAudienceLabels, renderAudienceTargets } from '../helpers/auditTaxonomy'
 
-export const REMIX_BRIDGE_KNOWHOW_VERSION = '8'
+export const REMIX_BRIDGE_KNOWHOW_VERSION = '9'
 
 export const REMIX_ARGUMENT_FORMATS = `Argument formats for deploy_contract / call_contract / send_transaction:
 - address: 0x + 40 hex chars
@@ -62,6 +62,7 @@ THE USER IN REMIX
 - From Remix they can send you things with "Ask AI" / "Send to Claude" (a compile error, selected code, a failed transaction, a question about a line). New items are attached to your next Remix tool result under "Sent by the user from the Remix IDE": finish the step you are on, then treat them as the user's next request. When the user says "look at what I sent", "this error", "check Remix" or similar, call remix_inbox.
 - Before a transaction on a real network (injected wallet / WalletConnect), tell the user to switch to the Remix tab and confirm in their wallet: the call waits until they do.
 - End a task by telling the user where to see the result in Remix (the file, the Deploy & Run panel, the terminal, the dApp preview).
+- Show, don't only tell: show_on_screen outlines a part of the IDE with a short caption, step by step (data_ids from get_ui_map, or panel: "udapp"). Use it when teaching, when the user asks where something is, and after a step whose result they may not find (the deployed contract, a compile error, a transaction in the terminal). Keep captions to one or two plain sentences and match seconds_per_step to what you say about each step. It only draws; it never clicks.
 - If a tool says Claude mode is off, the user switched it off in Remix on purpose: stop using Remix tools and say how to turn it back on.
 
 GUARDRAILS

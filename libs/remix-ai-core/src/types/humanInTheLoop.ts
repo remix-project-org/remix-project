@@ -150,7 +150,7 @@ const SAFE_TOOLS = new Set([
   // `capture_ui_screenshot` is deliberately NOT here: it reads the screen the
   // same way, but it ships a picture of the user's editor to a model provider.
   // That needs consent, not a risk score — see CONSENT_TOOLS.
-  'inspect_ui', 'get_ui_state', 'get_ui_map', 'scroll_element',
+  'inspect_ui', 'get_ui_state', 'get_ui_map', 'scroll_element', 'show_on_screen',
 
   // --- DApp generation/update setup ---
   // update_dapp only prepares the target workspace and returns file-edit instructions.

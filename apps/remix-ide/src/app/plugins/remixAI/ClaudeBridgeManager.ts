@@ -1,4 +1,4 @@
-import { remixAILogger, shouldRequireApproval, isConsentTool, getToolMetadata, screenshotConsent, screenshotBuffer, SCREENSHOT_MARKER_RE, SCREEN_CAPTURE_SETTING, type ToolApprovalRequest, REMIX_BRIDGE_PLAYBOOK, REMIX_BRIDGE_KNOWHOW_VERSION, listRemixBridgePrompts, getRemixBridgePrompt, REMIX_BRIDGE_PROMPTS, mapRemixAgentRequest } from '@remix/remix-ai-core'
+import { remixAILogger, shouldRequireApproval, isConsentTool, getToolMetadata, screenshotConsent, screenshotBuffer, SCREENSHOT_MARKER_RE, SCREEN_CAPTURE_SETTING, type ToolApprovalRequest, REMIX_BRIDGE_PLAYBOOK, REMIX_BRIDGE_KNOWHOW_VERSION, listRemixBridgePrompts, getRemixBridgePrompt, REMIX_BRIDGE_PROMPTS, mapRemixAgentRequest, flashElement } from '@remix/remix-ai-core'
 import type { RemixMCPServer } from '@remix/remix-ai-core'
 import { describeToolCall, activityTarget, followsFile, TX_TOOLS, type ClaudeActivityItem, type ClaudeActivityState, type ClaudeActivityTarget, type ClaudeInboxItem, type ClaudeSessionSummary } from './claudeActivity'
 
@@ -964,7 +964,7 @@ export class ClaudeBridgeManager {
       id: `a${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`,
       tool, label, detail, status: 'running', client, startedAt: now, target: activityTarget(tool, args)
     }
-    if (this.follow && item.target?.panel) void this.showPanel(item.target.panel, false)
+    if (this.follow && item.target?.panel) void this.showPanel(item.target.panel, false).then(() => this.pointOut(item))
     if (TX_TOOLS.has(tool)) void this.watchWallet(item)
     this.lastCallAt = now
     this.activity = [...this.activity, item].slice(-ACTIVITY_MAX)
@@ -980,6 +980,10 @@ export class ClaudeBridgeManager {
     item.status = status
     if (this.follow && status === 'ok' && item.target?.file && followsFile(item.tool)) {
       this.deps.plugin.call('fileManager', 'open', item.target.file).catch(() => {})
+      if (!item.target.panel) setTimeout(() => this.pointOut(item, '[data-id="tabs-component"]'), 300)
+    }
+    if (this.follow && status === 'ok' && TX_TOOLS.has(item.tool) && item.tool !== 'call_contract') {
+      setTimeout(() => this.pointOut(item, '[data-id="terminalJournal"]', 'The transaction shows up here.'), 300)
     }
     this.activityChanged()
     // Let the "working" indicator fall back to idle once Claude goes quiet
@@ -1034,6 +1038,17 @@ export class ClaudeBridgeManager {
   }
 
   /** Follow Claude: show the plugin Claude is using, unless that would push the AI chat out of the left panel. */
+  /**
+   * Follow Claude, made visible: briefly outline where a step happens (its panel's icon,
+   * or the given element) with the step's label, so the user can see what Claude touched.
+   */
+  private pointOut(item: ClaudeActivityItem, selector?: string, caption?: string) {
+    if (!this.follow || typeof document === 'undefined' || item.tool.startsWith('get_')) return
+    const sel = selector || (item.target?.panel ? `[data-id="verticalIconsKind${CSS.escape(item.target.panel)}"]` : null)
+    const el = sel ? document.querySelector(sel) : null
+    if (el) flashElement(el, caption || item.label)
+  }
+
   private async showPanel(panel: string, userAsked: boolean) {
     try {
       const left = await this.deps.plugin.call('sidePanel', 'currentFocus')

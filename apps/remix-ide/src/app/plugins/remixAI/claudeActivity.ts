@@ -102,6 +102,7 @@ export function describeToolCall(tool: string, args: any = {}): { label: string;
   case 'type_into_element': return { label: 'Typing in the IDE' }
   case 'capture_ui_screenshot': return { label: 'Taking a screenshot of the IDE' }
   case 'get_ui_map': case 'inspect_ui': case 'get_ui_state': return { label: 'Looking at the IDE' }
+  case 'show_on_screen': return { label: args?.clear ? 'Clearing the highlights' : 'Pointing something out', detail: Array.isArray(args?.steps) ? String(args.steps[0]?.caption || '').slice(0, 80) : undefined }
   case 'remix_skill': case 'remix_skills_list': case 'remix_guide': return { label: 'Reading Remix know-how' }
   case 'switch_model': return { label: 'Switching the AI model' }
   case 'remix_inbox': return { label: 'Reading what you sent' }
