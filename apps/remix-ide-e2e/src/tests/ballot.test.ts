@@ -208,8 +208,6 @@ module.exports = {
 
       // Deploy a contract in first workspace
       .addFile('Ballot.sol', sources[0]['Untitled.sol'])
-      .clickLaunchIcon('solidity')
-      .click('*[data-id="compilerContainerCompileBtn"]')
       .verifyContracts(['Ballot'])
       .clickLaunchIcon('udapp')
       .selectAccount('0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c')
@@ -246,6 +244,7 @@ module.exports = {
       .addFile('Ballot.sol', sources[0]['Untitled.sol'])
       .clickLaunchIcon('solidity')
       .click('*[data-id="compilerContainerCompileBtn"]')
+      .pause(3000) // let the recompile settle before opening details
       .verifyContracts(['Ballot'])
       .clickLaunchIcon('udapp')
       .selectAccount('0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c')
