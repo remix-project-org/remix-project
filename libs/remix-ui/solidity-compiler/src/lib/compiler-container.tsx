@@ -482,7 +482,6 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
     }
     compileTabLogic.compiler.event.register('compilerLoaded', stampCompilerLoadedMarker)
     return () => compileTabLogic.compiler.event.unregister('compilerLoaded', stampCompilerLoadedMarker)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const compilationFinished = (success: boolean) => {
