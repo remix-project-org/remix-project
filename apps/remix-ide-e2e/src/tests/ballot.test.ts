@@ -208,6 +208,8 @@ module.exports = {
 
       // Deploy a contract in first workspace
       .addFile('Ballot.sol', sources[0]['Untitled.sol'])
+      .clickLaunchIcon('solidity')
+      .click('*[data-id="compilerContainerCompileBtn"]')
       .verifyContracts(['Ballot'])
       .clickLaunchIcon('udapp')
       .selectAccount('0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c')
@@ -242,6 +244,8 @@ module.exports = {
 
       // Deploy a contract in second workspace
       .addFile('Ballot.sol', sources[0]['Untitled.sol'])
+      .clickLaunchIcon('solidity')
+      .click('*[data-id="compilerContainerCompileBtn"]')
       .verifyContracts(['Ballot'])
       .clickLaunchIcon('udapp')
       .selectAccount('0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c')
