@@ -244,8 +244,8 @@ module.exports = {
       .addFile('Ballot.sol', sources[0]['Untitled.sol'])
       .clickLaunchIcon('solidity')
       .click('*[data-id="compilerContainerCompileBtn"]')
-      .pause(3000) // let the recompile settle before opening details
-      .verifyContracts(['Ballot'])
+      .pause(3000) // let the recompile settle
+      .verifyContracts(['Ballot'], { wait: 1000, version: null, runs: null }) // skip the details check, this test only needs the compiled contract
       .clickLaunchIcon('udapp')
       .selectAccount('0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c')
       .createContract('["0x48656c6c6f20576f726c64210000000000000000000000000000000000000000"]')
