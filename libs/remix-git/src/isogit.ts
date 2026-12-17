@@ -118,6 +118,43 @@ const fetch = async (input: fetchInputType, fsConfig: isoGitFSConfig, plugin: Pl
   return await git.fetch({ ...fsConfig, ...cmd, ...proxy })
 }
 
+const BRANCH_PREFIX = 'refs/heads/'
+
+/**
+ * Clones a repository and checks out `options.ref` the way `git clone --branch` does:
+ * a branch named `ref` wins over a tag with the same name.
+ *
+ * isomorphic-git resolves a short ref name as `refs/tags/<name>` before `refs/heads/<name>`,
+ * both when fetching and when checking out, so cloning branch `release` from a remote that
+ * also has a tag `release` would import the tag's files on a detached HEAD.
+ */
+const cloneRepository = async (options: Parameters<typeof git.clone>[0]) => {
+  const requested = options.ref
+  const name = requested && requested.startsWith(BRANCH_PREFIX) ? requested.slice(BRANCH_PREFIX.length) : requested
+
+  if (!name || name.startsWith('refs/')) return git.clone(options)
+  const branchRef = BRANCH_PREFIX + name
+  const remote = options.remote || 'origin'
+
+  try {
+    await git.clone({ ...options, ref: branchRef, noCheckout: true })
+  } catch (e) {
+    // The remote has no such branch: resolve the name as given (a tag, for instance), as native git does.
+    if (e && e.code === 'NotFoundError' && e.data && e.data.what === branchRef) return git.clone(options)
+    throw e
+  }
+
+  const repo = { fs: options.fs, dir: options.dir, gitdir: options.gitdir, cache: options.cache }
+  const oid = await git.resolveRef({ ...repo, ref: `refs/remotes/${remote}/${name}` })
+  await git.writeRef({ ...repo, ref: branchRef, value: oid, force: true })
+  await git.setConfig({ ...repo, path: `branch.${name}.remote`, value: remote })
+  await git.setConfig({ ...repo, path: `branch.${name}.merge`, value: branchRef })
+  await git.checkout({ ...repo, ref: branchRef, remote, force: true, track: false, onProgress: options.onProgress })
+
+  const head = await git.currentBranch({ ...repo, fullname: true })
+  if (head !== branchRef) throw new Error(`Cloned repository is not on branch ${name} (HEAD: ${head || 'detached'})`)
+}
+
 const clone = async (input: cloneInputType, fsConfig: isoGitFSConfig, plugin: Plugin | ElectronBasePluginClient) => {
   const proxy = await isoGit.addIsomorphicGitProxyConfig(input, plugin)
   const cmd = {
@@ -128,7 +165,7 @@ const clone = async (input: cloneInputType, fsConfig: isoGitFSConfig, plugin: Pl
     dir: input.dir,
     input
   }
-  await git.clone({ ...fsConfig, ...cmd, ...proxy })
+  await cloneRepository({ ...fsConfig, ...cmd, ...proxy } as Parameters<typeof git.clone>[0])
 }
 
 const getAuthor = async (input, plugin: any) => {
@@ -347,5 +384,6 @@ export const isoGit = {
   pull,
   fetch,
   getGitHubUser,
-  clone
+  clone,
+  cloneRepository
 }
