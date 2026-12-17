@@ -117,6 +117,8 @@ export interface AssistantSnapshot {
   lastError: AIError | null
   /** Permissions blob. Source of truth for any other ai:* feature check. */
   permissions: PermissionsResponse | null
+  /** Models the backend refused as unavailable, by id: the error message and when it came. */
+  unavailableModels: Record<string, { message: string, at: number }>
 }
 
 // ─── Machine context + events ───────────────────────────────────────
@@ -134,6 +136,7 @@ interface MachineContext {
   lastError: AIError | null
   /** Allowed provider list returned by the most recent PROVIDER_DENIED. */
   allowedProviders: string[] | null
+  unavailableModels: Record<string, { message: string, at: number }>
 }
 
 const initialContext: MachineContext = {
@@ -144,7 +147,8 @@ const initialContext: MachineContext = {
   requiredFeature: null,
   cooldownExpiresAt: null,
   lastError: null,
-  allowedProviders: null
+  allowedProviders: null,
+  unavailableModels: {}
 }
 
 export type AssistantEvent =
@@ -198,6 +202,22 @@ function extractFeatureName(err: AIError): string | null {
   const f = (d.feature ?? d.required_feature ?? d.requiredFeature)
   return typeof f === 'string' ? f : null
 }
+
+/**
+ * The model a FEATURE_DENIED refuses as unavailable ("Model 'x' is not
+ * available"), or null when it is a plan feature gate. /permissions can still
+ * list a model during an outage, so the refusal itself is the signal.
+ */
+export function unavailableModelOf(err: AIError): string | null {
+  if (err?.code !== 'FEATURE_DENIED') return null
+  const d = err.details as Record<string, unknown> | undefined
+  if (typeof d?.model === 'string' && !extractFeatureName(err)) return d.model
+  const match = /model\s+['"]?([^'"\s]+)['"]?\s+is not available/i.exec(err.message || '')
+  return match ? match[1] : null
+}
+
+/** How long a refused model stays off in the picker before it is offered again. */
+export const MODEL_UNAVAILABLE_MS = 10 * 60_000
 
 function isQuotaExhausted(err: AIError): boolean {
   if (err.code !== 'RATE_LIMITED') return false
@@ -342,6 +362,12 @@ export const assistantMachine = setup({
         return
       }
       if (err.code === 'FEATURE_DENIED') {
+        // A model outage, not a plan limit: no upgrade gate, just that model off for a while.
+        const model = unavailableModelOf(err)
+        if (model) {
+          context.unavailableModels = { ...context.unavailableModels, [model]: { message: err.message, at: Date.now() } }
+          return
+        }
         const feature = extractFeatureName(err)
         context.gateReason = 'feature-required'
         context.requiredFeature = feature ?? null
@@ -567,7 +593,8 @@ export function snapshotFromActor(actor: AnyActorRef): AssistantSnapshot {
     requiredFeature: ctx.requiredFeature,
     cooldownExpiresAt: ctx.cooldownExpiresAt,
     lastError: ctx.lastError,
-    permissions: ctx.permissions
+    permissions: ctx.permissions,
+    unavailableModels: ctx.unavailableModels
   }
 }
 
@@ -631,9 +658,17 @@ export function selectAvailableModels(snap: AssistantSnapshot): AIModel[] {
     // OpenRouter is the only curated route: its rows are rebranded onto their
     // vendor. Every other provider (including Bedrock) is left exactly as the
     // backend sent it.
-    if (parsed && parsed.length > 0) return curateOpenRouterBrandedModels(parsed)
+    if (parsed && parsed.length > 0) return markUnavailable(curateOpenRouterBrandedModels(parsed), snap.unavailableModels)
   }
   return ANONYMOUS_FALLBACK_MODELS
+}
+
+/** Models the backend refused in the last MODEL_UNAVAILABLE_MS are offered as unavailable, with the backend's message. */
+function markUnavailable(models: AIModel[], unavailable: AssistantSnapshot['unavailableModels'] = {}, now = Date.now()): AIModel[] {
+  return models.map((m) => {
+    const hit = unavailable[m.id]
+    return hit && now - hit.at < MODEL_UNAVAILABLE_MS ? { ...m, available: false, reason: 'model_unavailable', unavailableMessage: hit.message } : m
+  })
 }
 
 /**
@@ -916,11 +951,21 @@ export function selectChatNotice(snap: AssistantSnapshot): ChatNotice | null {
     const model: string | undefined = d.model
     const featLabel = feat ? ` (${feat})` : ''
     const modelLabel = model ? ` for model "${model}"` : ''
+    const unavailable = unavailableModelOf(err)
+    if (unavailable) {
+      return {
+        severity: 'warning',
+        code: err.code,
+        title: `Model unavailable: ${unavailable}`,
+        message: `${err.message} (${err.code}). Pick another model; this one is turned off in the picker for a few minutes.`,
+        actionable: false
+      }
+    }
     return {
       severity: 'warning',
       code: err.code,
       title: `Feature not available on your plan${featLabel}`,
-      message: err.message || `This feature${modelLabel} is not enabled for your account.`,
+      message: `${err.message || `This feature${modelLabel} is not enabled for your account.`} (${err.code})`,
       actionable: false
     }
   }

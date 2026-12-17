@@ -1,14 +1,14 @@
-import { ToolUIStringRegistry, getFileName, truncateAddress } from './types'
+import { ToolUIStringRegistry, truncateAddress } from './types'
 
 export const compilationToolStrings: ToolUIStringRegistry = {
   solidity_compile: (args) => {
     const file = args.path || args.filePath || args.fileName
-    return file ? `Compiling ${getFileName(file)}` : 'Compiling Solidity contract...'
+    return file ? `Compiling ${file}` : 'Compiling Solidity contract...'
   },
 
   compile_solidity: (args) => {
     const file = args.path || args.filePath || args.fileName
-    return file ? `Compiling ${getFileName(file)}` : 'Compiling Solidity contract...'
+    return file ? `Compiling ${file}` : 'Compiling Solidity contract...'
   },
 
   get_compilation_result: () =>
@@ -57,10 +57,10 @@ export const compilationToolStrings: ToolUIStringRegistry = {
     args.contractName ? `Analyzing contract ${args.contractName}` : 'Analyzing contract...',
 
   slither_scan: (args) =>
-    args.filePath ? `Running Slither scan on ${getFileName(args.filePath)}` : 'Running Slither security scan...',
+    args.filePath ? `Running Slither scan on ${args.filePath}` : 'Running Slither security scan...',
 
   solidity_scan: (args) =>
-    args.filePath ? `Scanning contract ${getFileName(args.filePath)}` : 'Scanning contract...',
+    args.filePath ? `Scanning contract ${args.filePath}` : 'Scanning contract...',
 
   solidity_answer: () =>
     'Analyzing Solidity code...'

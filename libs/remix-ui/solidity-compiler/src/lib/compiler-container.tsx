@@ -48,6 +48,7 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
 
   const [state, setState] = useState({
     autoCompile: false,
+    viaIR: false,
     useFileConfiguration: false,
     matomoAutocompileOnce: true,
     optimize: false,
@@ -75,6 +76,9 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
   const [disableCompileButton, setDisableCompileButton] = useState<boolean>(false)
   const compileIcon = useRef(null)
   const promptMessageInput = useRef(null)
+  // tracks the version being loaded synchronously, so the e2e "compilerloaded"
+  // marker reflects the right version without relying on a (possibly stale) state closure
+  const loadingVersionRef = useRef<string | null>(null)
   const [foundryCompilation, setFoundryCompilation] = useState(false)
   const [hhCompilation, sethhCompilation] = useState(false)
   const [truffleCompilation, setTruffleCompilation] = useState(false)
@@ -178,6 +182,10 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
         const autocompile = ((await api.getAppParameter('autoCompile')) as boolean) || false
         const includeNightlies = ((await api.getAppParameter('includeNightlies')) as boolean) || false
         const useFileConfiguration = ((await api.getAppParameter('useFileConfiguration')) as boolean) || false
+        // remix.config.json wins when it says, so the toggle matches what a config-file build uses.
+        const configViaIR = await readConfigViaIR()
+        const viaIR = typeof configViaIR === 'boolean' ? configViaIR : ((await api.getAppParameter('viaIR')) as boolean) || false
+        compileTabLogic.setViaIR(viaIR)
 
         setState((prevState) => {
           const params = api.getCompilerQueryParameters()
@@ -189,6 +197,7 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
           return {
             ...prevState,
             autoCompile: autocompile,
+            viaIR,
             includeNightlies: includeNightlies,
             useFileConfiguration: useFileConfiguration,
             optimize: optimize,
@@ -343,9 +352,10 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
   }
 
   // Load solc compiler version according to pragma in contract file
-  const _setCompilerVersionFromPragma = (filename: string) => {
-    if (solJsonBinData && !solJsonBinData.selectorList) return
-    api.readFile(filename).then((data) => {
+  /** Resolves once the compiler for the file's pragma is loaded (or after 30s), so the compile does not run on the old one. */
+  const _setCompilerVersionFromPragma = (filename: string): Promise<void> => {
+    if (solJsonBinData && !solJsonBinData.selectorList) return Promise.resolve()
+    return api.readFile(filename).then(async (data) => {
       if (!data) return
       const pragmaArr = data.match(/(pragma solidity (.+?);)/g)
       if (pragmaArr && pragmaArr.length === 1) {
@@ -353,9 +363,13 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
         const pragma = pragmaStr.substring(0, pragmaStr.length - 1)
         const releasedVersions = solJsonBinData.selectorList.filter((obj) => !obj.prerelease).map((obj) => obj.version)
         const allVersions = solJsonBinData.selectorList.map((obj) => _retrieveVersion(obj.version))
-        const currentCompilerName = _retrieveVersion(state.selectedVersion)
+        // readFile above is async, so re-read the version actually selected now rather than the
+        // (possibly stale) state closure — otherwise a background compile started under an older
+        // version clobbers a newer explicit selection that already satisfies the pragma.
+        const currentVersion = loadingVersionRef.current || state.selectedVersion
+        const currentCompilerName = _retrieveVersion(currentVersion)
         // contains only numbers part, for example '0.4.22'
-        const pureVersion = _retrieveVersion()
+        const pureVersion = _retrieveVersion(currentVersion)
         // is nightly build newer than the last release
         const isNewestNightly = currentCompilerName.includes('nightly') && semver.gt(pureVersion, releasedVersions[0])
         // checking if the selected version is in the pragma range
@@ -365,13 +379,23 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
         if (isOfficial && !isInRange && !isNewestNightly) {
           const compilerToLoad = semver.maxSatisfying(releasedVersions, pragma)
           const compilerPath = solJsonBinData.selectorList.filter((obj) => !obj.prerelease && obj.version === compilerToLoad)[0].path
-          if (state.selectedVersion !== compilerPath) {
+          if (currentVersion !== compilerPath) {
             // @ts-ignore
             api.call('notification', 'toast', intl.formatMessage({ id: 'solidity.toastMessage' }, { version: _retrieveVersion(compilerPath) }))
+            const loaded = new Promise<void>((resolve) => {
+              const done = () => {
+                clearTimeout(timer)
+                compileTabLogic.compiler.event.unregister('compilerLoaded', done)
+                resolve()
+              }
+              const timer = setTimeout(done, 30000)
+              compileTabLogic.compiler.event.register('compilerLoaded', done)
+            })
             setState((prevState) => {
               return { ...prevState, selectedVersion: compilerPath }
             })
             _updateVersionSelector(compilerPath)
+            await loaded
           }
         }
       }
@@ -438,19 +462,27 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
     const isDisabled = !compiledFileName || (compiledFileName && !isSolFileSelected(compiledFileName))
 
     setDisableCompileButton(isDisabled)
-
-    // just for e2e
-    // eslint-disable-next-line no-case-declarations
-    const elements = document.querySelectorAll('[data-id="compilerloaded"]')
-    // remove elements
-    for (let i = 0; i < elements.length; i++) {
-      elements[i].remove()
-    }
-    const loadedElement = document.createElement('span')
-    loadedElement.setAttribute('data-id', 'compilerloaded')
-    loadedElement.setAttribute('data-version', state.selectedVersion)
-    document.body.appendChild(loadedElement)
+    // The e2e "compilerloaded" marker is stamped from a dedicated compiler-event listener
+    // (see the effect below), not here, so it survives React render batching.
   }
+
+  // Stamp the e2e "compilerloaded" marker straight from the compiler event instead of the
+  // mode-keyed effect above. With autoCompile on, a pending pragma-version override can make
+  // loadingCompiler → compilerLoaded → startingCompilation all dispatch within a single React
+  // tick; render batching then collapses them so the mode-keyed effect never observes
+  // 'compilerLoaded' and the marker is dropped. A direct listener fires synchronously on every
+  // load, independent of React's render cycle.
+  useEffect(() => {
+    const stampCompilerLoadedMarker = () => {
+      document.querySelectorAll('[data-id="compilerloaded"]').forEach((el) => el.remove())
+      const loadedElement = document.createElement('span')
+      loadedElement.setAttribute('data-id', 'compilerloaded')
+      loadedElement.setAttribute('data-version', loadingVersionRef.current || state.selectedVersion)
+      document.body.appendChild(loadedElement)
+    }
+    compileTabLogic.compiler.event.register('compilerLoaded', stampCompilerLoadedMarker)
+    return () => compileTabLogic.compiler.event.unregister('compilerLoaded', stampCompilerLoadedMarker)
+  }, [])
 
   const compilationFinished = (success: boolean) => {
     setCompiling(false)
@@ -493,7 +525,7 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
     trackMatomoEvent({ category: 'compilerContainer', action: 'compile', name: currentFile, isClick: true })
 
     if (state.useFileConfiguration) await createNewConfigFile()
-    _setCompilerVersionFromPragma(currentFile)
+    await _setCompilerVersionFromPragma(currentFile)
     let externalCompType = 'remix'
     if (hhCompilation) externalCompType = 'hardhat'
     else if (truffleCompilation) externalCompType = 'truffle'
@@ -512,7 +544,30 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
     })
   }
 
+  // Editor button and Ctrl/Cmd+S compile through the api; reassigned each render so it sees the current state.
+  useEffect(() => {
+    api.beforeCompile = async (fileName, options) => {
+      // A failing step (e.g. an invalid remix.config.json) must not stop the compile: say so and go on.
+      try {
+        // Asked for by the audit: Stack too deep fails it otherwise. Same switch as the toggle (also sets the optimizer and config).
+        if (options?.viaIR && !state.viaIR) await handleViaIRChange(true, false)
+        if (state.useFileConfiguration) await createNewConfigFile()
+        await _setCompilerVersionFromPragma(fileName)
+      } catch (e) {
+        ;(api as any).call('notification', 'toast', `Compiler setup skipped: ${e?.message || e}`)
+      }
+    }
+    // Once the panel is gone its state is stale: plugin compiles then go without the panel steps.
+    return () => { api.beforeCompile = undefined }
+  })
+
   const startAudit = async (auditType: 'security' | 'gas') => {
+    // Subscribers get the full audit (AI match, then the harness), the same flow as every other audit button.
+    if (auditType === 'security' && hasAuditorPermission) {
+      trackMatomoEvent({ category: 'compilerContainer', action: 'startAIAudit', name: '', isClick: true })
+      await (api as any).call('checklistexplorermodal', 'openAudit', state.compiledFileName)
+      return
+    }
     if (auditType === 'gas') {
       try {
         await (api as any).call('skillsexplorermodal', 'loadSkill', 'coding-solidity-gas-optimization')
@@ -600,6 +655,12 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
         return console.log('loading ' + selectedVersion + ' not allowed, version should start with "soljson"')
       }
     }
+
+    // record the version identity being loaded (matches what state.selectedVersion
+    // becomes, e.g. 'builtin') so compilerLoaded() can stamp the e2e marker reliably,
+    // independent of React state/closure timing — capture before the builtin→default
+    // swap below so the marker keeps the logical selection ('builtin'), not its URL target
+    loadingVersionRef.current = selectedVersion
 
     // Workers cannot load js on "file:"-URLs and we get a
     // "Uncaught RangeError: Maximum call stack size exceeded" error on Chromium,
@@ -700,6 +761,62 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
         matomoAutocompileOnce: state.matomoAutocompileOnce || checked
       }
     })
+  }
+
+  /** The `solidity-compiler` settings object in remix.config.json, or in the file it points to. */
+  const readCompilerConfig = async (): Promise<{ file: string, root: any, config: any } | null> => {
+    if (!(await api.fileExists(remixConfigPath))) return null
+    const root = JSON.parse((await api.readFile(remixConfigPath)) || '{}')
+    const entry = root['solidity-compiler']
+    if (typeof entry === 'string') {
+      if (!entry.endsWith('.json') || !(await api.fileExists(entry))) return null
+      return { file: entry, root: null, config: JSON.parse((await api.readFile(entry)) || '{}') }
+    }
+    return { file: remixConfigPath, root, config: entry || null }
+  }
+
+  const readConfigViaIR = async (): Promise<boolean | undefined> => {
+    try {
+      const viaIR = (await readCompilerConfig())?.config?.settings?.viaIR
+      return typeof viaIR === 'boolean' ? viaIR : undefined
+    } catch (e) {
+      return undefined
+    }
+  }
+
+  /**
+   * Writes the toggle into remix.config.json (`solidity-compiler.settings`), or into
+   * the compiler config file it points to, creating the entry when there is none:
+   * on, `viaIR: true` with the optimizer enabled; off, `viaIR` removed.
+   */
+  const syncViaIRToConfig = async (viaIR: boolean) => {
+    try {
+      const found = await readCompilerConfig()
+      const config = found?.config || JSON.parse(configFileContent)
+      const settings = { ...(config.settings || {}) }
+      if (viaIR) {
+        settings.viaIR = true
+        settings.optimizer = { ...(settings.optimizer || {}), enabled: true, runs: settings.optimizer?.runs ?? (parseInt(state.runs) || 200) }
+      } else {
+        delete settings.viaIR
+      }
+      const updated = { ...config, settings }
+      if (found && !found.root) await api.writeFile(found.file, JSON.stringify(updated, null, 2))
+      else await api.writeFile(remixConfigPath, JSON.stringify({ ...(found?.root || {}), 'solidity-compiler': updated }, null, 2))
+    } catch (e) {
+      ;(api as any).call('notification', 'toast', `Could not update ${remixConfigPath}: ${e?.message || e}`)
+    }
+  }
+
+  const handleViaIRChange = async (checked: boolean, recompile = true) => {
+    trackMatomoEvent({ category: 'compilerContainer', action: 'viaIR', name: checked ? 'enabled' : 'disabled', isClick: true })
+    api.setAppParameter('viaIR', checked)
+    compileTabLogic.setViaIR(checked)
+    setState((prevState) => ({ ...prevState, viaIR: checked }))
+    // viaIR is run with the optimizer on, as in remix.config.json.
+    if (checked && !state.optimize) handleOptimizeChange(true)
+    await syncViaIRToConfig(checked)
+    if (recompile && state.autoCompile) compile()
   }
 
   const handleOptimizeChange = (value) => {
@@ -883,6 +1000,12 @@ export const CompilerContainer = (props: CompilerContainerProps) => {
             onlyDownloaded={state.onlyDownloaded}
             onOnlyDownloadedChange={handleOnlyDownloadedChange}
           />
+          <div className="sc-set-row sc-auto" title="Compile through the IR pipeline (solc viaIR), with the optimizer on. Fixes &quot;Stack too deep&quot;; saved in remix.config.json.">
+            <label className="n" htmlFor="viaIR"><FormattedMessage id="solidity.viaIR" /></label>
+            <span data-id="compilerContainerViaIR">
+              <ToggleSwitch id="viaIR" isOn={state.viaIR} onClick={() => void handleViaIRChange(!state.viaIR)} />
+            </span>
+          </div>
         </>
       )}
 

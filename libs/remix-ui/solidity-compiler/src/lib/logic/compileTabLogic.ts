@@ -73,6 +73,11 @@ export class CompileTabLogic {
     await this.setCompilerConfigContent()
   }
 
+  /** IR-based code generation (solc `viaIR`), which compiles contracts that otherwise fail with "Stack too deep". */
+  setViaIR (viaIR: boolean) {
+    this.compiler.set('viaIR', viaIR)
+  }
+
   setRuns (runs) {
     this.runs = runs
     this.api.setCompilerQueryParameters({ runs: this.runs })
@@ -101,12 +106,10 @@ export class CompileTabLogic {
     this.compiler.set('language', lang)
   }
 
+  // Awaited: set after compile() started, the first compile ran without remappings and only a second click picked them up.
   async setCompilerMappings () {
-    if (await this.api.fileExists('remappings.txt')) {
-      this.api.readFile('remappings.txt').then(remappings => {
-        this.compiler.set('remappings', remappings.split('\n').filter(Boolean))
-      })
-    } else this.compiler.set('remappings', [])
+    const remappings = await this.api.fileExists('remappings.txt') ? (await this.api.readFile('remappings.txt')).split('\n').map(line => line.trim()).filter(Boolean) : []
+    this.compiler.set('remappings', remappings)
   }
 
   async setCompilerConfigContent () {

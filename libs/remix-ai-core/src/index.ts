@@ -20,7 +20,7 @@ import { IndexedDBChatHistoryBackend } from './storage/indexedDBBackend'
 import { WeightedToolSelector, IChatMessage } from './services/weightedToolSelector'
 import { remixAILogger, setRemixAILoggingEnabled, isRemixAILoggingEnabled } from './helpers/logger'
 import { generateStructured } from './helpers/structuredOutput'
-import { enumerateSelectableChecklistPaths, collectChecklistLeaves, isChecklistLeaf, buildAuditTaxonomy, renderTaxonomyBlock, parseLooseJson, normalizeChecklistPath, filterAuditMatches } from './helpers/auditTaxonomy'
+import { enumerateSelectableChecklistPaths, collectChecklistLeaves, isChecklistLeaf, buildAuditTaxonomy, renderTaxonomyBlock, parseLooseJson, normalizeChecklistPath, filterAuditMatches, AUDIT_MAX_MATCHES } from './helpers/auditTaxonomy'
 import { buildAuditMatchSchema, buildAuditMatchPrompt, trimSkeleton } from './helpers/auditMatchSchema'
 import { modelSupportsCodeGeneration, modelSupportsToolCalling, isAutoModelId, isCheapModel, modelVendor, MODEL_SECTIONS } from './types/models'
 import { SecurityCheckSchema, GeneratedFileSchema, GeneratedProjectSchema, WorkspaceEditSchema } from './types/schemas'
@@ -39,7 +39,7 @@ export {
   remixAILogger, setRemixAILoggingEnabled, isRemixAILoggingEnabled,
   generateStructured, SecurityCheckSchema, GeneratedFileSchema, GeneratedProjectSchema, WorkspaceEditSchema,
   enumerateSelectableChecklistPaths, collectChecklistLeaves, isChecklistLeaf, buildAuditTaxonomy,
-  renderTaxonomyBlock, parseLooseJson, normalizeChecklistPath, filterAuditMatches,
+  renderTaxonomyBlock, parseLooseJson, normalizeChecklistPath, filterAuditMatches, AUDIT_MAX_MATCHES,
   buildAuditMatchSchema, buildAuditMatchPrompt, trimSkeleton, ContractSkeletonExtractor,
   modelSupportsCodeGeneration, modelSupportsToolCalling, isAutoModelId, isCheapModel, modelVendor, MODEL_SECTIONS
 }
@@ -61,6 +61,8 @@ export type { DriftStats, ModelBaseline } from './helpers/driftMonitor'
 export { getDriftMode, DRIFT_MODE_STORAGE_KEY } from './helpers/driftActions'
 export type { DriftMode } from './helpers/driftActions'
 export * from './helpers/conversationTitle'
+export * from './helpers/checklistAudit'
+export { isProviderRefusal } from './inferencers/deepagent/ApiErrorHandler'
 export * from './helpers/multimodal'
 export * from './helpers/domCapture'
 export * from './agents/codeExplainAgent'
@@ -79,5 +81,6 @@ export * from './types/humanInTheLoop'
 export * from './remix-mcp-server/prompts/quickDappTheGraphPrompts'
 export * from './remix-mcp-server/prompts/quickDappZkPrompts'
 export { fetchAndSimplifyFigmaDesign } from './remix-mcp-server/handlers/DAppGeneratorHandler'
+export { runSlitherScan } from './remix-mcp-server/handlers/CodeAnalysisHandler'
 export type { FigmaDesignResult, FigmaDesignSuccess } from './remix-mcp-server/handlers/DAppGeneratorHandler'
 export * from './remix-mcp-server/prompts/quickDappNoirPrompts'

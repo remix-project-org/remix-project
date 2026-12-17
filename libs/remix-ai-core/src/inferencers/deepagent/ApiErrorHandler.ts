@@ -8,6 +8,17 @@ export interface ApiErrorClassification {
 }
 
 /**
+ * A provider refusing the content itself, e.g. OpenAI's cyber policy on a
+ * security audit: `{ code: 403, metadata: { error_type: 'refusal', provider_code: 'cyber_policy' } }`.
+ * Same prompt, same model, same answer: not an auth, plan or outage error.
+ */
+export function isProviderRefusal(error: any): boolean {
+  const meta = error?.error?.metadata ?? error?.metadata ?? error?.response?.data?.error?.metadata
+  if (meta?.error_type === 'refusal' || /policy/i.test(String(meta?.provider_code ?? ''))) return true
+  return /cyber_policy|flagged for possible|"error_type"\s*:\s*"refusal"/i.test(String(error?.message ?? ''))
+}
+
+/**
  * Classify an API error into a DeepAgentErrorType
  */
 export function classifyApiError(error: any): ApiErrorClassification {
@@ -74,7 +85,7 @@ export function classifyApiError(error: any): ApiErrorClassification {
   // The backend's content filter. Terminal by definition — retrying or
   // degrading to another model sends the same prompt and gets the same answer.
   if (message.includes('prohibited_content') || message.includes('content_policy') ||
-      message.includes('content filter')) {
+      message.includes('content filter') || isProviderRefusal(error)) {
     return { type: DeepAgentErrorType.CONTENT_BLOCKED, retryable: false }
   }
 

@@ -2,10 +2,12 @@ import type { Plugin } from '@remixproject/engine'
 import { remixAILogger } from '../../../helpers/logger'
 import { AIModel } from '../../../types/models'
 import { ModelSelection } from '../../../types/deepagent'
-import { setModelCatalog } from '../modelParams'
+import { setModelCatalog, syncOpenRouterLimits } from '../modelParams'
 import { registerHarnessProfilesFromCatalog } from '../harnessProfiles'
 
 export async function syncModelCatalog(plugin: Plugin): Promise<AIModel[]> {
+  // In the background: startup never waits on OpenRouter.
+  void syncOpenRouterLimits()
   try {
     const models = await (plugin as any).call?.('assistantState', 'getAvailableModels')
     if (Array.isArray(models)) {

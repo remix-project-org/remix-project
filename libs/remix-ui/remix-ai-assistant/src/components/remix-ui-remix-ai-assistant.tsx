@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 //@ts-ignore
 import '../css/remix-ai-assistant.css'
 
-import { ChatCommandParser, GenerationParams, ChatHistory, HandleStreamResponse, AIModel, ANONYMOUS_FALLBACK_MODELS, remixAILogger, modelKey, parseModelKey, findModel, applyByokKeyPolicy, BYOK_API_KEY_SETTINGS, modelTransportProvider, onApiKeysChange, isAutoModelId, isCheapModel, modelSupportsVision, describeCaptureError, type ChatAttachment, type ModelTransport } from '@remix/remix-ai-core'
+import { ChatCommandParser, GenerationParams, ChatHistory, HandleStreamResponse, AIModel, ANONYMOUS_FALLBACK_MODELS, remixAILogger, modelKey, parseModelKey, findModel, applyByokKeyPolicy, BYOK_API_KEY_SETTINGS, modelTransportProvider, onApiKeysChange, isAutoModelId, isCheapModel, modelSupportsVision, describeCaptureError, HARNESS_ACTION_PREFIX, type ChatAttachment, type ModelTransport } from '@remix/remix-ai-core'
 import { ToolApprovalRequest, ApiKeyErrorEvent, SCREEN_CAPTURE_SETTING, type ApprovalScope, AIFileChange, AIFileChangeRecord, type ToolStep } from '@remix/remix-ai-core'
 import { ScreenCaptureConsentCard } from './ScreenCaptureConsentCard'
 import { isFrontierModelId, isHighCostModelId, isSubstituteModel } from '@remix/remix-ai-core/model-tiers'
@@ -83,13 +83,27 @@ export interface RemixUiRemixAiAssistantProps {
   onOpenSkillsModal?: () => void
   onOpenChecklistModal?: (mode?: 'audit' | 'checklist') => void
 }
+/**
+ * Adds an assistant message, or updates the one with `id` in place: a
+ * long-running harness keeps one message for its progress instead of
+ * posting a new one per step. A fresh payload makes its buttons live again.
+ */
+function upsertAssistantMessage(prev: ChatMessage[], text: string, uiComponent?: any, id?: string, timestamp = Date.now(), working?: boolean): ChatMessage[] {
+  const at = id ? prev.findIndex(m => m.id === id) : -1
+  if (at === -1) return [...prev, { id: id || crypto.randomUUID(), role: 'assistant', content: text, timestamp, sentiment: 'none', uiComponent, working }]
+  const next = [...prev]
+  next[at] = { ...prev[at], content: text, uiComponent, uiComponentStale: false, working }
+  return next
+}
+
 export interface RemixUiRemixAiAssistantHandle {
   /** Programmatically send a prompt to the chat (returns after processing starts) */
   sendChat: (prompt: string, isEditorCodeAnalysis?: boolean, metadata?: ChatPromptMetadata) => Promise<void>
   submitCurrentInput: () => Promise<void>
   /** Focus the prompt; `highlight` also plays the one-shot spotlight around the prompt box */
   focusInput: (options?: { highlight?: boolean }) => void
-  addAssistantMessage: (text: string) => void
+  /** `uiComponent` attaches a generative-UI payload, e.g. harness retry buttons; `id` updates that message in place; `working` shows the working dots under it */
+  addAssistantMessage: (text: string, uiComponent?: any, id?: string, working?: boolean) => void
   clearChat: () => void
   /** Returns current chat history array */
   getHistory: () => ChatMessage[]
@@ -418,7 +432,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   useEffect(() => {
     const external = props.plugin.externalMessage
     if (external?.text) {
-      setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'assistant', content: external.text, timestamp: external.timestamp, sentiment: 'none' }])
+      setMessages(prev => upsertAssistantMessage(prev, external.text, external.uiComponent, external.id, external.timestamp, external.working))
       props.plugin.externalMessage = null
     }
   }, [props.plugin.externalMessage])
@@ -426,7 +440,8 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   // Sync messages when initialMessages changes (e.g., when loading a different conversation)
   useEffect(() => {
     if (props.initialMessages) {
-      setMessages(props.initialMessages)
+      // A saved conversation has no harness still running on it: no stale working dots.
+      setMessages(props.initialMessages.map(m => (m.working ? { ...m, working: false } : m)))
     }
   }, [props.initialMessages])
 
@@ -1532,6 +1547,9 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
         remixAILogger.warn('[render_ui] received invalid UI payload — root node type missing or unrecognised, ignoring', payload)
         return
       }
+      // Harness cards (audit retry, audience picker) answer to the harness, not to the
+      // model, so a new model picker must not retire them.
+      const retire = (m: ChatMessage) => m.uiComponent && !m.uiComponentStale && !JSON.stringify(m.uiComponent.tree ?? {}).includes(HARNESS_ACTION_PREFIX)
       const activeId = streamingAssistantIdRef.current
       if (activeId) {
         // Attach to the message that is currently streaming, and retire any
@@ -1540,7 +1558,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
         // exchange it has already moved past.
         setMessages(prev => prev.map(m => {
           if (m.id === activeId) return { ...m, uiComponent: payload, uiComponentStale: false }
-          return m.uiComponent && !m.uiComponentStale ? { ...m, uiComponentStale: true } : m
+          return retire(m) ? { ...m, uiComponentStale: true } : m
         }))
         return
       }
@@ -1549,7 +1567,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
       const uiMsgId = crypto.randomUUID()
       streamingAssistantIdRef.current = uiMsgId
       setMessages(prev => [
-        ...prev.map(m => m.uiComponent && !m.uiComponentStale ? { ...m, uiComponentStale: true } : m),
+        ...prev.map(m => retire(m) ? { ...m, uiComponentStale: true } : m),
         {
           id: uiMsgId,
           role: 'assistant' as const,
@@ -2181,6 +2199,18 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   const handleUiComponentAnswered = useCallback((msgId: string) => {
     setMessages(prev => prev.map(m => m.id === msgId ? { ...m, uiComponentStale: true } : m))
   }, [])
+
+  /** Harness buttons (audit retry, audience picker) go to remixAI, never to the model. */
+  const handleHarnessAction = useCallback((action: string, data: Record<string, any> | undefined, msgId: string) => {
+    let op: string | undefined
+    try { op = JSON.parse(action.slice(HARNESS_ACTION_PREFIX.length))?.op } catch (e) { /* not ours to parse */ }
+    // Skip / Not now: the card goes away entirely, nothing for the harness to do.
+    if (op === 'dismiss') {
+      setMessages(prev => prev.map(m => m.id === msgId ? { ...m, uiComponent: undefined, uiComponentStale: false } : m))
+      return
+    }
+    void props.plugin.call('remixAI', 'checklistAuditAction', action, data).catch((e: any) => remixAILogger.warn('[Harness] action failed', e))
+  }, [props.plugin])
 
   const handleDappReviewAcceptAll = useCallback(async (msgId: string) => {
     remixAILogger.log('[DAppReview] Accept all for message:', msgId)
@@ -3144,6 +3174,11 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   const handleLockedModelClick = useCallback((selectionKey: string, _modelName: string) => {
     const { id: modelId, provider } = parseModelKey(selectionKey)
     const model = findModel(availableModels, modelId, provider)
+    // An outage, not a plan limit: say what the backend said instead of opening the plans.
+    if (model?.reason === 'model_unavailable') {
+      props.plugin.call('notification', 'toast', `${model.displayName || modelId} is unavailable right now: ${model.unavailableMessage}`).catch(() => { /* noop */ })
+      return
+    }
     let reason: 'auth-required' | 'email-unverified' | 'feature-required' | 'quota-exhausted' = 'feature-required'
     let requiredFeature: string | null = null
     if (model?.reason === 'auth_required' || modelId === '__signin__') {
@@ -3317,9 +3352,9 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
         }
         box.addEventListener('animationend', done)
       },
-      addAssistantMessage: (text: string) => {
+      addAssistantMessage: (text: string, uiComponent?: any, id?: string, working?: boolean) => {
         if (!text) return
-        setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'assistant', content: text, timestamp: Date.now(), sentiment: 'none' }])
+        setMessages(prev => upsertAssistantMessage(prev, text, uiComponent, id, Date.now(), working))
       },
       clearChat: () => {
         setMessages([])
@@ -3615,6 +3650,8 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
           isStreaming={isStreaming}
           handleSend={handleSend}
           stopRequest={stopRequest}
+          harnessWorking={messages.some(m => m.working)}
+          stopHarness={() => (props.plugin as any).stopHarness()}
           handleSetModel={handleSetModel}
           handleGenerateWorkspace={handleGenerateWorkspace}
           dispatchActivity={dispatchActivity as any}
@@ -3723,6 +3760,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
                       fileChangesByMessage={fileChangesByMessage}
                       onOpenFileChange={openFileChange}
                       onUiComponentAnswered={handleUiComponentAnswered}
+                      onHarnessAction={handleHarnessAction}
                       pendingApprovalCount={pendingApprovals.length}
                     />
                     {jumpToLatestEl}
@@ -3826,6 +3864,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
                         fileChangesByMessage={fileChangesByMessage}
                         onOpenFileChange={openFileChange}
                         onUiComponentAnswered={handleUiComponentAnswered}
+                        onHarnessAction={handleHarnessAction}
                         pendingApprovalCount={pendingApprovals.length}
                       />
                       {jumpToLatestEl}

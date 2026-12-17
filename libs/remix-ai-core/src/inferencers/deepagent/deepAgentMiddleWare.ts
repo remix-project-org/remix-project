@@ -94,8 +94,11 @@ const removePeviousContextFromMessages = (request: ModelRequest) => {
  */
 const CACHE_BREAKPOINT_VENDORS = ['anthropic', 'google']
 
-const needsCacheBreakpoint = (request: ModelRequest): boolean => {
-  const modelId = (request as any)?.model?.model
+const needsCacheBreakpoint = (request: ModelRequest): boolean => modelNeedsCacheBreakpoint((request as any)?.model)
+
+/** Whether a langchain model instance needs an explicit cache_control breakpoint. */
+export const modelNeedsCacheBreakpoint = (model: any): boolean => {
+  const modelId = model?.model
   if (typeof modelId !== 'string') return false
   const slashAt = modelId.indexOf('/')
   if (slashAt <= 0) return false

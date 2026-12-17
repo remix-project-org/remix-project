@@ -5,10 +5,6 @@ export interface ToolUIStringRegistry {
   [toolName: string]: ToolUIStringResolver
 }
 
-export function getFileName(path: string): string {
-  return path.split('/').pop() || path
-}
-
 export function truncateAddress(address: string): string {
   if (address.length <= 13) return address
   return `${address.substring(0, 10)}...`

@@ -3,15 +3,15 @@ import { ViewPlugin } from '@remixproject/engine-web'
 import { customAction } from '@remixproject/plugin-api'
 import { PluginViewWrapper } from '@remix-ui/helper'
 import { endpointUrls } from '@remix-endpoints-helper'
-import { getRemixAuthHeader } from '@remix/remix-ai-core'
 import { PreDeployChecksEvent, SecurityScanEvent, trackMatomoEvent } from '@remix-api'
 import {
-  PreDeployChecksUI, PreDeployChecksViewState, CheckStore, CheckHost, Compilation, CompilerSummary, FileCheckState, SlitherReport, parseSlitherAnalysis,
+  PreDeployChecksUI, PreDeployChecksViewState, CheckStore, CheckHost, Compilation, CompilerSummary, FileCheckState, SlitherReport,
   Finding, IgnoreReason, Range, CheckStepId, StepToggles, DEFAULT_TOGGLES, collectFindings, contentHash, compilerMessages, compilerSettingsKey,
   withIssueKeys, ownFindings, runPipeline, blockingFindings, buildReport, reportFileName, summarize, ChecksSummary,
   AnalysisEvent, recordManualAnalysis, recordManualFlatten, VerificationEvent, isRecordedDeployment, verificationStep,
   LightChecker, LightCheckRecord, LightCheckOutcome, LightCheckMode, PasteCheckResult, PasteGuardContext, PasteScan, scanAllowance, verdictFields, deployCheckFindings, aiFindings, getSettingsKey
 } from '@remix-ui/pre-deploy-checks'
+import { runSlitherService } from '@remix/remix-ai-core/slither'
 import * as packageJson from '../../../../../package.json'
 
 const profile = {
@@ -247,16 +247,7 @@ export class PreDeployChecksPlugin extends ViewPlugin implements CheckHost {
   }
 
   async runSlither (sources: Compilation['source']['sources'], version: string): Promise<SlitherReport> {
-    // The MCP gateway only lets signed-in users run Slither: send the user's token.
-    const response = await fetch(endpointUrls.mcpCorsProxy + '/slither/analyze', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...getRemixAuthHeader() },
-      body: JSON.stringify({ sources, version })
-    })
-    if (response.status === 401) throw new Error('sign in to Remix to run Slither')
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    const { analysis } = await response.json()
-    return parseSlitherAnalysis(analysis)
+    return runSlitherService(endpointUrls.mcpCorsProxy + '/slither/analyze', sources, version)
   }
 
   // ---------------------------------------------------------------- events
@@ -631,12 +622,17 @@ export class PreDeployChecksPlugin extends ViewPlugin implements CheckHost {
     await this.call('planManager' as any, 'open', { reason: 'feature-required', requiredFeature: 'ai:auditor' })
   }
 
-  /** Same audit as the Solidity compiler's Security Audit button, in RemixAI chat. */
+  /** Same audit as every other Security Audit button: the audit window for subscribers, a chat audit otherwise. */
   async securityAudit (target?: string, source = 'checks') {
     const file = target || this.currentFile
     if (!file) return
     this.track('securityAudit', source)
     const hasAuditor = await this.call('assistantState', 'hasFeature', 'ai:auditor').catch(() => false)
+    // Subscribers get the full audit (AI match, then the harness), the same flow as every other audit button.
+    if (hasAuditor) {
+      await this.call('checklistexplorermodal' as any, 'openAudit', file)
+      return
+    }
     const upsell = hasAuditor ? '' : ' At the end, mention that a more thorough and complete security audit with deeper analysis and detailed reporting is available in the Remix Pro plan.'
     const fileRef = ` File to analyze: ${file}.`
     const prompt = `Perform a security audit of the following smart contract.${fileRef} Identify vulnerabilities, potential attack vectors, reentrancy issues, access control problems, and any other security risks.${upsell}`

@@ -175,7 +175,7 @@ export class Compiler {
             const { optimize, runs, evmVersion, language, useFileConfiguration, configFileContent, remappings, viaIR } = this.state
 
             if (useFileConfiguration) {
-              input = compilerInputForConfigFile(source.sources, configFileContent)
+              input = compilerInputForConfigFile(source.sources, configFileContent, remappings)
             } else {
               input = compilerInput(source.sources, { optimize, runs, evmVersion, language, remappings, viaIR })
             }
@@ -254,7 +254,7 @@ export class Compiler {
             if (source && source.sources) {
               const { optimize, runs, evmVersion, language, remappings, useFileConfiguration, configFileContent, viaIR } = this.state
               if (useFileConfiguration) {
-                input = compilerInputForConfigFile(source.sources, configFileContent)
+                input = compilerInputForConfigFile(source.sources, configFileContent, remappings)
               } else {
                 input = compilerInput(source.sources, { optimize, runs, evmVersion, language, remappings, viaIR })
               }
@@ -376,10 +376,7 @@ export class Compiler {
 
         try {
           if (useFileConfiguration) {
-            const compilerInput = configFileContent
-            if (compilerInput.settings.remappings?.length) compilerInput.settings.remappings.push(...remappings)
-            else compilerInput.settings.remappings = remappings
-            input = compilerInputForConfigFile(source.sources, compilerInput)
+            input = compilerInputForConfigFile(source.sources, configFileContent, remappings)
           } else {
             input = compilerInput(source.sources, { optimize, runs, evmVersion, language, remappings, viaIR })
           }

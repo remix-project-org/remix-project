@@ -11,7 +11,7 @@ const pluginProfile = {
   name: 'checklistexplorermodal',
   displayName: 'Checklist Explorer Modal',
   description: 'Audit Checklist Explorer Modal',
-  methods: [],
+  methods: ['openAudit'],
   events: [],
   maintainedBy: 'Remix',
   kind: 'checklistexplorermodal',
@@ -26,6 +26,8 @@ export class ChecklistExplorerModalPlugin extends Plugin {
   dispatch: React.Dispatch<any> = () => { }
   event: EventEmitter
   appStateDispatch: React.Dispatch<AppAction> = () => { }
+  /** The contract openAudit was asked to audit; the window preselects it over the focused file. */
+  auditTarget?: string
 
   constructor() {
     super(pluginProfile)
@@ -49,11 +51,27 @@ export class ChecklistExplorerModalPlugin extends Plugin {
   }
 
   /**
+   * The one Full Security Audit flow. Every "Full Security Audit" button opens
+   * the audit window (AI match, audit model, then the harness), so no entry
+   * point skips a step the others take.
+   */
+  async openAudit(file?: string) {
+    this.auditTarget = file
+    try {
+      if (await this.call('rightSidePanel' as any, 'isPanelHidden')) await this.call('rightSidePanel' as any, 'togglePanel')
+      await this.call('menuicons' as any, 'select', 'remixaiassistant')
+      await this.call('remixaiassistant' as any, 'newConversation')
+    } catch (e) { /* assistant panel unavailable: the audit window still opens */ }
+    this.appStateDispatch({ type: appActionTypes.showChecklistModal, payload: 'audit' })
+  }
+
+  /**
    * Close the modal. Uses two mechanisms for reliability:
    * 1. Plugin's own dispatch → sets isOpen:false in PluginViewWrapper state → modal renders null
    * 2. appStateDispatch → removes the plugin from the DOM entirely
    */
   closeModal() {
+    this.auditTarget = undefined
     // Primary: update the plugin's own React state via PluginViewWrapper
     this.dispatch({ ...this, isOpen: false })
     // Secondary: remove from DOM via appState (works once setAppStateDispatch has been called)

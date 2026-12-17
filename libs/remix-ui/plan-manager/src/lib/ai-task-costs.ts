@@ -62,7 +62,7 @@ export const TASK_COSTS = measured as TaskCostTable
  */
 export const MIX_WEIGHTS: Record<string, number> = {
   'gas-audit-simple': 0.2,
-  'security-audit-complex': 0.25,
+  'full-security-audit': 0.25,
   'frontend-generation': 0.2,
   'contract-generation-agent': 0.15,
   'contract-generation-generate': 0.1,

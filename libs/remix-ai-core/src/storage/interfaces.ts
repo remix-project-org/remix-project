@@ -77,6 +77,8 @@ export interface ChatMessage {
    * past would restart a finished exchange if clicked again.
    */
   uiComponentStale?: boolean
+  /** A harness (e.g. an audit run) is still working on this message: the chat shows its working dots under it */
+  working?: boolean
   /** The request failed while writing this answer; shown under the partial answer */
   error?: string
   /** The user stopped this answer */

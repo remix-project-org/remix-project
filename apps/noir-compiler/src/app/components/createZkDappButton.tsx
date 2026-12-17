@@ -5,7 +5,7 @@ import { CustomTooltip } from '@remix-ui/helper'
 import { ZkVerificationMethodResult } from '@remix-ui/quick-dapp-v2'
 import { buildCreateNoirZkDappPrompt, QuickDappNoirPromptContext } from '@remix/remix-ai-core/quick-dapp-noir-prompts'
 import isElectron from 'is-electron'
-import { endpointUrls } from '@remix-endpoints-helper'
+import { endpointUrls, initEndpoints } from '@remix-endpoints-helper'
 
 export function CreateZkDappButton() {
   const noirApp = useContext(NoirAppContext)
@@ -46,6 +46,9 @@ export function CreateZkDappButton() {
 
     setIsCreating(true)
     try {
+      // Ensure endpoint discovery has resolved so backendUrl/wsUrl reflect the
+      // deployed/sandbox config rather than the production default (deduped).
+      await initEndpoints()
       const noirContext: QuickDappNoirPromptContext = {
         circuitName: extractCircuitName(),
         circuitPath: appState.filePath,
