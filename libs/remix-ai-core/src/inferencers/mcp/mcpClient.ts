@@ -118,22 +118,7 @@ export class MCPClient {
     this.httpAbortController = new AbortController();
 
     // Send initialize request
-    const response = await this.sendHTTPRequest({
-      jsonrpc: '2.0',
-      id: this.getNextRequestId(),
-      method: 'initialize',
-      params: {
-        protocolVersion: '2024-11-05',
-        capabilities: {
-          resources: { subscribe: true },
-          sampling: {}
-        },
-        clientInfo: {
-          name: 'Remix Web3',
-          version: '1.0.0'
-        }
-      }
-    });
+    const response = await this.sendHTTPRequest(this.buildInitializeRequest());
 
     if (response.error) {
       throw new Error(`HTTP initialization failed: ${response.error.message}`);
@@ -267,7 +252,47 @@ export class MCPClient {
     });
   }
 
-  private async sendHTTPRequest(request: any): Promise<any> {
+  private buildInitializeRequest() {
+    return {
+      jsonrpc: '2.0',
+      id: this.getNextRequestId(),
+      method: 'initialize',
+      params: {
+        protocolVersion: '2024-11-05',
+        capabilities: {
+          resources: { subscribe: true },
+          sampling: {}
+        },
+        clientInfo: {
+          name: 'Remix Web3',
+          version: '1.0.0'
+        }
+      }
+    };
+  }
+
+  // A server answers 404 (MCP Streamable HTTP; some older servers 400
+  // "Session not found") when our session expired or the server restarted.
+  // Start a new session once, shared by concurrent requests that hit it.
+  private httpReinit: Promise<void> | null = null;
+
+  private static isSessionGone(status: number, body: string): boolean {
+    return status === 404 || (status === 400 && /session not found/i.test(body));
+  }
+
+  private async reinitializeHTTPSession(): Promise<void> {
+    if (!this.httpReinit) {
+      this.sessionId = null;
+      this.httpReinit = (async () => {
+        const response = await this.sendHTTPRequest(this.buildInitializeRequest(), false);
+        if (response?.error) throw new Error(`HTTP re-initialization failed: ${response.error.message}`);
+        if (response?.result?.capabilities) this.capabilities = response.result.capabilities;
+      })().finally(() => { this.httpReinit = null; });
+    }
+    return this.httpReinit;
+  }
+
+  private async sendHTTPRequest(request: any, retryOnSessionGone = true): Promise<any> {
     // Prepare headers
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -293,6 +318,11 @@ export class MCPClient {
 
     if (!response.ok) {
       const errorText = await response.text();
+      if (retryOnSessionGone && headers['mcp-session-id'] && request?.method !== 'initialize' &&
+          MCPClient.isSessionGone(response.status, errorText)) {
+        await this.reinitializeHTTPSession();
+        return this.sendHTTPRequest(request, false);
+      }
       throw new Error(`HTTP ${response.status}: ${response.statusText} - ${errorText}`);
     }
 
