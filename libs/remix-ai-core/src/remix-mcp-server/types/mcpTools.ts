@@ -117,6 +117,7 @@ export interface SolidityCompileArgs {
   optimize?: boolean;
   runs?: number;
   evmVersion?: string;
+  viaIR?: boolean;
 }
 
 export interface CompilerConfigArgs {

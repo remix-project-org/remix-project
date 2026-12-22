@@ -4,6 +4,7 @@ import EventManager from 'events'
 import { DEFAULT_TOML_CONFIG } from '../actions/constants'
 import NoirParser from './noirParser'
 import { extractNameFromKey } from '@remix-ui/helper'
+import { endpointUrls, initEndpoints } from '@remix-endpoints-helper'
 import axios from 'axios'
 import JSZip from 'jszip'
 import { VerifierInputs } from '../types'
@@ -42,9 +43,12 @@ export class NoirPluginClient extends PluginClient {
     this.setupWebSocketEvents()
   }
 
-  setupWebSocketEvents(): void {
-    // @ts-ignore
-    this.ws = new WebSocket(`${WS_URL}`)
+  async setupWebSocketEvents(): Promise<void> {
+    // The plugin handshake is established at import time, so onActivation can fire
+    // before main.tsx's endpoint discovery resolves. Await it here (deduped) so we
+    // never connect to the production default when a deployed/sandbox URL applies.
+    await initEndpoints()
+    this.ws = new WebSocket(endpointUrls.noirWebSocket)
     this.ws.onopen = () => {
     }
     this.ws.onmessage = (event) => {
@@ -164,8 +168,7 @@ export class NoirPluginClient extends PluginClient {
         const formData = new FormData()
 
         formData.append('file', zippedProject, `${extractNameFromKey(path)}.zip`)
-        // @ts-ignore
-        const response = await axios.post(`${BASE_URL}/compile?requestId=${requestID}`, formData)
+        const response = await axios.post(`${endpointUrls.noir}/compile?requestId=${requestID}`, formData)
 
         if (!response.data || !response.data.success) {
           this.internalEvents.emit('noir_compiling_errored', new Error('Compilation failed'))
@@ -221,8 +224,7 @@ export class NoirPluginClient extends PluginClient {
       formData.append('file', zippedProject, `${extractNameFromKey(path)}.zip`)
 
       this.ws.send(JSON.stringify({ requestId: requestID }))
-      // @ts-ignore
-      const response = await axios.post(`${BASE_URL}/generate-proof-with-verifier?requestId=${requestID}`, formData, {
+      const response = await axios.post(`${endpointUrls.noir}/generate-proof-with-verifier?requestId=${requestID}`, formData, {
         responseType: 'blob'
       })
 

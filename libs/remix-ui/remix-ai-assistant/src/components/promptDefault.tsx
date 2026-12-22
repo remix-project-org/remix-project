@@ -18,18 +18,25 @@ interface PromptDefaultProps {
   // actually need to take.
   showSignIn?: boolean
   onSignIn?: () => void
+  // When true all interactive buttons are disabled with a maintenance tooltip.
+  maintenanceMode?: boolean
+  // A harness (an audit run) is working: Stop stops it while nothing is typed;
+  // typing brings Send back, so chatting during a long run still works.
+  harnessWorking?: boolean
+  handleStopHarness?: () => void
 }
 
 export function PromptDefault(props: PromptDefaultProps) {
-  if (props.isStreaming) {
+  const stopsHarness = !props.isStreaming && props.harnessWorking && !props.hasContent
+  if (props.isStreaming || stopsHarness) {
     return (
       <button
         type="button"
         className="ai-send-btn ai-stop-btn"
-        data-id="remix-ai-composer-send-btn"
-        title="Stop"
-        aria-label="Stop"
-        onClick={() => props.handleCancel()}
+        data-id={stopsHarness ? 'remix-ai-harness-stop-btn' : 'remix-ai-composer-send-btn'}
+        title={stopsHarness ? 'Stop the audit' : 'Stop'}
+        aria-label={stopsHarness ? 'Stop the audit' : 'Stop'}
+        onClick={() => (stopsHarness ? props.handleStopHarness?.() : props.handleCancel())}
       >
         <i className="fas fa-stop"></i>
       </button>
@@ -37,6 +44,23 @@ export function PromptDefault(props: PromptDefaultProps) {
   }
 
   if (props.showSignIn) {
+    if (props.maintenanceMode) {
+      return (
+        <CustomTooltip placement="top" tooltipText="Logins are at the moment not available as Remix is in maintenance mode, we are expecting to be fully operational in a few minutes." tooltipId="signInPromptTooltip">
+          <span>
+            <button
+              type="button"
+              className="ai-send-btn ai-signin-btn"
+              data-id="aiPromptSignInButton"
+              disabled
+            >
+              <i className="fas fa-arrow-right-to-bracket"></i>
+              <span>Sign in</span>
+            </button>
+          </span>
+        </CustomTooltip>
+      )
+    }
     return (
       <CustomTooltip placement="top" tooltipText="Sign in to chat with RemixAI" tooltipId="signInPromptTooltip">
         <button

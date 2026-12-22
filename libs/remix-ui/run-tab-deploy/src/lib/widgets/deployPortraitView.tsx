@@ -297,8 +297,19 @@ function DeployPortraitView() {
     setIsAutoFilling(true)
     try {
       const result = await plugin.call('remixAI' as any, 'basic_prompt', prompt)
-      const cleaned = (result as string).replace(/```json\n?/g, '').replace(/```\n?/g, '').trim()
-      const values: any[] = JSON.parse(cleaned)
+      if (!result) {
+        plugin.call('notification', 'toast', 'Auto-fill with AI: empty response from AI')
+        return
+      }
+      const text = (result as string).replace(/```json\n?/g, '').replace(/```\n?/g, '').trim()
+      // Extract the first top-level JSON array — handles extra prose the LLM may prepend/append
+      const arrayMatch = text.match(/\[[\s\S]*\]/)
+      if (!arrayMatch) {
+        plugin.call('notification', 'toast', 'Auto-fill with AI: could not parse AI response as JSON array')
+        console.error('Auto fill with AI: no JSON array in response:', text)
+        return
+      }
+      const values: any[] = JSON.parse(arrayMatch[0])
       if (!Array.isArray(values) || values.length !== n) {
         console.error(`Auto fill with AI: expected ${n} value(s), got`, values)
         return

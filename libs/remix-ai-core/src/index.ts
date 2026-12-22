@@ -20,7 +20,7 @@ import { IndexedDBChatHistoryBackend } from './storage/indexedDBBackend'
 import { WeightedToolSelector, IChatMessage } from './services/weightedToolSelector'
 import { remixAILogger, setRemixAILoggingEnabled, isRemixAILoggingEnabled } from './helpers/logger'
 import { generateStructured } from './helpers/structuredOutput'
-import { enumerateSelectableChecklistPaths, collectChecklistLeaves, isChecklistLeaf, buildAuditTaxonomy, renderTaxonomyBlock, parseLooseJson, normalizeChecklistPath, filterAuditMatches } from './helpers/auditTaxonomy'
+import { enumerateSelectableChecklistPaths, collectChecklistLeaves, isChecklistLeaf, buildAuditTaxonomy, renderTaxonomyBlock, parseLooseJson, normalizeChecklistPath, filterAuditMatches, AUDIT_MAX_MATCHES } from './helpers/auditTaxonomy'
 import { buildAuditMatchSchema, buildAuditMatchPrompt, trimSkeleton } from './helpers/auditMatchSchema'
 import { modelSupportsCodeGeneration, modelSupportsToolCalling, isAutoModelId, isCheapModel, modelVendor, MODEL_SECTIONS } from './types/models'
 import { SecurityCheckSchema, GeneratedFileSchema, GeneratedProjectSchema, WorkspaceEditSchema } from './types/schemas'
@@ -39,10 +39,13 @@ export {
   remixAILogger, setRemixAILoggingEnabled, isRemixAILoggingEnabled,
   generateStructured, SecurityCheckSchema, GeneratedFileSchema, GeneratedProjectSchema, WorkspaceEditSchema,
   enumerateSelectableChecklistPaths, collectChecklistLeaves, isChecklistLeaf, buildAuditTaxonomy,
-  renderTaxonomyBlock, parseLooseJson, normalizeChecklistPath, filterAuditMatches,
+  renderTaxonomyBlock, parseLooseJson, normalizeChecklistPath, filterAuditMatches, AUDIT_MAX_MATCHES,
   buildAuditMatchSchema, buildAuditMatchPrompt, trimSkeleton, ContractSkeletonExtractor,
   modelSupportsCodeGeneration, modelSupportsToolCalling, isAutoModelId, isCheapModel, modelVendor, MODEL_SECTIONS
 }
+
+// The user's bearer header for calls to Remix-hosted services (AI proxy, MCP gateway).
+export { getRemixAuthHeader } from './inferencers/auth'
 
 export type { AuditChecklistNode, AuditTaxonomyEntry, AuditMatch, AuditMatchConfidence, AuditMatchContract, AuditMatchRequest, AuditMatchResult } from './helpers/auditTaxonomy'
 export type { ByokKeyState, ModelSection } from './types/models'
@@ -59,6 +62,7 @@ export { getDriftMode, DRIFT_MODE_STORAGE_KEY } from './helpers/driftActions'
 export type { DriftMode } from './helpers/driftActions'
 export * from './helpers/conversationTitle'
 export * from './helpers/checklistAudit'
+export { isProviderRefusal } from './inferencers/deepagent/ApiErrorHandler'
 export * from './helpers/multimodal'
 export * from './helpers/domCapture'
 export * from './agents/codeExplainAgent'

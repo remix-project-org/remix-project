@@ -6,7 +6,7 @@ import { Actions, Provider, SmartAccount, WidgetState, Account } from "../types"
 import { trackMatomoEvent } from "@remix-api"
 import { IntlShape } from "react-intl"
 import { addFVSProvider } from "./providers"
-import { aaLocalStorageKey, aaSupportedNetworks, getPimlicoBundlerURL, toAddress } from "@remix-project/remix-lib"
+import { aaLocalStorageKey, aaSupportedNetworks, getPimlicoBundlerURL, getPimlicoFetchOptions, toAddress } from "@remix-project/remix-lib"
 import * as chains from "viem/chains"
 import { custom, createWalletClient, createPublicClient, http } from "viem"
 import { BrowserProvider, BaseWallet, SigningKey, isAddress } from "ethers"
@@ -301,7 +301,7 @@ export async function createSmartAccount (plugin: EnvironmentPlugin, widgetState
     })
 
     const paymasterClient = createPimlicoClient({
-      transport: http(BUNDLER_URL),
+      transport: http(BUNDLER_URL, { fetchOptions: getPimlicoFetchOptions() }),
       entryPoint: {
         address: entryPoint07Address,
         version: "0.7",
@@ -312,7 +312,7 @@ export async function createSmartAccount (plugin: EnvironmentPlugin, widgetState
       account: safeAccount,
       chain,
       paymaster: paymasterClient,
-      bundlerTransport: http(BUNDLER_URL),
+      bundlerTransport: http(BUNDLER_URL, { fetchOptions: getPimlicoFetchOptions() }),
       userOperation: {
         estimateFeesPerGas: async () => (await paymasterClient.getUserOperationGasPrice()).fast,
       }

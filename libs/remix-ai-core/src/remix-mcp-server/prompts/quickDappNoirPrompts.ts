@@ -44,8 +44,8 @@ export const buildCreateNoirZkDappPrompt = (args: {
     : '1. **Location**: Workspace (new dedicated workspace, default) or Inline (/frontend folder)?'
 
   const setupQuestions = [
-    'STEP 1 - ASK ALL THREE SETUP OPTIONS:',
-    'Ask me once: "How should I create your ZK DApp?"',
+    'STEP 1 - Reply with this text (and only this text — no tool calls):',
+    '"How should I create your ZK DApp? Please let me know your preferences for:"',
     '',
     locationLine,
     '',
@@ -53,8 +53,8 @@ export const buildCreateNoirZkDappPrompt = (args: {
     '',
     `3. **Design**: Any style preferences or UI description? Or use defaults?`,
     '',
-    'Ask exactly those three options only. Do not ask about wallet connection - this DApp verifies proofs on-chain, so wallet connect is required and already enabled. Do not ask for circuit details, NOIR_CONTEXT_JSON, Theme, Primary Color, DApp Title, or any other questions.',
-    'After asking, STOP and wait for my reply.'
+    'Your reply MUST include the words "location", "description", and "design" as numbered items.',
+    'Do not call any tools. Do not ask for circuit details. After this reply, STOP and wait for my response.'
   ]
 
   const generateArgs = [

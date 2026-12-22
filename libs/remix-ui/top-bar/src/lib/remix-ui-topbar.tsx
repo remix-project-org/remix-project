@@ -172,6 +172,7 @@ export function RemixUiTopbar() {
     return true // 'open' or 'feature_group'
   })()
 
+  const isMaintenanceMode = appContext?.appConfig?.['system.maintenance_mode'] === true
   const cloudEnabledByConfig = appContext?.appConfig?.['cloud.enabled'] !== false
   const cloudVisibilityMode = appContext?.appConfig?.['cloud.button_visibility'] || 'authenticated_users'
   const notificationMode = appContext?.appConfig?.['notifications.mode'] || 'all_users'
@@ -980,11 +981,12 @@ export function RemixUiTopbar() {
               >
                 <div className="ai-mode-toggle-thumb" />
                 {modeButtons.map(ctrl => (
-                  <CustomTooltip key={ctrl.id} placement="bottom-start" tooltipText={ctrl.tooltip}>
+                  <CustomTooltip key={ctrl.id} placement="bottom-start" tooltipText={isMaintenanceMode ? "RemixAI chat is at the moment not available as Remix is in maintenance mode, we are expecting to be fully operational in a few minutes." : ctrl.tooltip}>
                     <div
-                      className={`ai-mode-btn${ctrl.isActive ? ' active' : ''}`}
+                      className={`ai-mode-btn${ctrl.isActive ? ' active' : ''}${isMaintenanceMode ? ' disabled' : ''}`}
                       data-id={ctrl.id}
-                      onClick={ctrl.onClick}
+                      style={isMaintenanceMode ? { cursor: 'not-allowed', opacity: 0.5 } : undefined}
+                      onClick={isMaintenanceMode ? undefined : ctrl.onClick}
                     >
                       {ctrl.id === 'aiReviewModeBtn' ? (
                         <span className="ai-mode-btn-icon" aria-hidden="true" />
@@ -1052,7 +1054,7 @@ export function RemixUiTopbar() {
               <LoginButton
                 plugin={plugin}
                 variant="compact"
-                showCredits={true}
+                showCredits={!isMaintenanceMode}
                 signInDataId="login-button"
                 signInTarget="plans"
                 className="text-nowrap"
@@ -1063,11 +1065,12 @@ export function RemixUiTopbar() {
             {isAuthenticated && (
               <>
                 {!hasActiveSubscription && (
-                  <CustomTooltip placement="bottom" tooltipText="Check out the features in Remix Pro : Security & Gas Audits, the Code Helper, Web3 API connectors (the Graph, Etherscan, Alchemy) and more!">
+                  <CustomTooltip placement="bottom" tooltipText={isMaintenanceMode ? "Plans are at the moment not available as Remix is in maintenance mode, we are expecting to be fully operational in a few minutes." : "Check out the features in Remix Pro : Security & Gas Audits, the Code Helper, Web3 API connectors (the Graph, Etherscan, Alchemy) and more!"}>
                     <span
                       className="btn btn-sm d-flex align-items-center gap-1 text-nowrap"
-                      style={{ cursor: 'pointer', padding: '0.25rem 0.6rem' , border: "1px solid color-mix(in srgb, var(--custom-primary) 64%, transparent)", color: 'var(--custom-primary)' }}
+                      style={{ cursor: isMaintenanceMode ? 'not-allowed' : 'pointer', opacity: isMaintenanceMode ? 0.5 : 1, padding: '0.25rem 0.6rem' , border: "1px solid color-mix(in srgb, var(--custom-primary) 64%, transparent)", color: 'var(--custom-primary)' }}
                       onClick={() => {
+                        if (isMaintenanceMode) return
                         try { plugin.call('planManager', 'open', 'plans') } catch { /* plugin not ready */ }
                         trackMatomoEvent({ category: 'topbar', action: 'upgrade', name: 'Upgrade', isClick: true })
                       }}
@@ -1078,11 +1081,12 @@ export function RemixUiTopbar() {
                     </span>
                   </CustomTooltip>
                 )}
-                <CustomTooltip placement="bottom" tooltipText="Use RemixAI for editing contracts, code analysis, deployments and more!">
+                <CustomTooltip placement="bottom" tooltipText={isMaintenanceMode ? "AI Credits are at the moment not available as Remix is in maintenance mode, we are expecting to be fully operational in a few minutes." : "Use RemixAI for editing contracts, code analysis, deployments and more!"}>
                   <span
                     className="btn btn-sm btn-ai d-flex align-items-center gap-1 text-nowrap"
-                    style={{ cursor: 'pointer', padding: '0.25rem 0.6rem' }}
+                    style={{ cursor: isMaintenanceMode ? 'not-allowed' : 'pointer', opacity: isMaintenanceMode ? 0.5 : 1, padding: '0.25rem 0.6rem' }}
                     onClick={() => {
+                      if (isMaintenanceMode) return
                       try { plugin.call('planManager', 'open', 'topup') } catch { /* plugin not ready */ }
                       trackMatomoEvent({ category: 'topbar', action: 'upgrade', name: 'GetAICredits', isClick: true })
                     }}
@@ -1142,33 +1146,37 @@ export function RemixUiTopbar() {
           >
             <i className="fa fa-cog"></i>
           </span>
-          <span
-            className={`ms-3 remixai-topbar-icon${aiPanelActive || aiReviewModeActive ? ' active' : ''}`}
-            onClick={async () => {
-              // AI mode: the chat is already in the center panel — just focus it
-              if (aiReviewModeActive) {
-                await plugin.call('remixaiassistant', 'focusChatInput')
-                return
-              }
-              const pState = await plugin.call('menuicons', 'getPluginState', 'remixaiassistant')
-              if (pState && pState.pinned) {
-                // When the AI panel is already open, clicking the icon closes it; otherwise open it.
-                if (aiPanelActive) {
-                  await plugin.call('rightSidePanel', 'togglePanel')
-                } else {
-                  await plugin.call('rightSidePanel', 'highlight')
+          <CustomTooltip placement="bottom" tooltipText={isMaintenanceMode ? "RemixAI chat is at the moment not available as Remix is in maintenance mode, we are expecting to be fully operational in a few minutes." : ""} tooltipId="remixai-topbar-tooltip">
+            <span
+              className={`ms-3 remixai-topbar-icon${aiPanelActive || aiReviewModeActive ? ' active' : ''}`}
+              style={isMaintenanceMode ? { cursor: 'not-allowed', opacity: 0.5 } : undefined}
+              onClick={async () => {
+                if (isMaintenanceMode) return
+                // AI mode: the chat is already in the center panel — just focus it
+                if (aiReviewModeActive) {
+                  await plugin.call('remixaiassistant', 'focusChatInput')
+                  return
                 }
-              } else {
-                await plugin.call('menuicons', 'toggle', 'remixaiassistant')
-              }
-              refreshAiPanelState()
-            }}
-            data-id="remixai-assistant-icon"
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="remixaiassistant">
-              <path d="M22.4712 0.753375C22.9245 0.711794 23.2873 1.07432 23.2465 1.52779C23.0693 3.49809 22.2893 8.56115 18.8764 12.0004C22.289 15.4397 23.0693 20.5018 23.2465 22.4721C23.2873 22.9256 22.9246 23.2881 22.4712 23.2465C20.5114 23.0668 15.3236 22.2784 11.9145 18.8432C8.50536 22.2788 3.48849 23.0668 1.52877 23.2465C1.07537 23.2881 0.712585 22.9256 0.753378 22.4721C0.930616 20.5018 1.71093 15.4397 5.1235 12.0004C1.71061 8.56115 0.930607 3.49809 0.753378 1.52779C0.71266 1.07434 1.07542 0.711826 1.52877 0.753375C3.48849 0.93311 8.67724 1.72116 12.0864 5.1567C15.4955 1.72158 20.5115 0.933113 22.4712 0.753375ZM9.53365 8.25045L7.00045 15.7504H8.66353L9.20846 14.0395H11.8579L12.4018 15.7504H14.0649L11.5337 8.25045H9.53365ZM14.9477 8.25045V15.7504H16.5004V8.25045H14.9477ZM10.5629 9.96431L11.4653 12.8022H9.60201L10.5053 9.96431H10.5629Z" fill="var(--custom-ai-color)" />
-            </svg>
-          </span>
+                const pState = await plugin.call('menuicons', 'getPluginState', 'remixaiassistant')
+                if (pState && pState.pinned) {
+                  // When the AI panel is already open, clicking the icon closes it; otherwise open it.
+                  if (aiPanelActive) {
+                    await plugin.call('rightSidePanel', 'togglePanel')
+                  } else {
+                    await plugin.call('rightSidePanel', 'highlight')
+                  }
+                } else {
+                  await plugin.call('menuicons', 'toggle', 'remixaiassistant')
+                }
+                refreshAiPanelState()
+              }}
+              data-id="remixai-assistant-icon"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="remixaiassistant">
+                <path d="M22.4712 0.753375C22.9245 0.711794 23.2873 1.07432 23.2465 1.52779C23.0693 3.49809 22.2893 8.56115 18.8764 12.0004C22.289 15.4397 23.0693 20.5018 23.2465 22.4721C23.2873 22.9256 22.9246 23.2881 22.4712 23.2465C20.5114 23.0668 15.3236 22.2784 11.9145 18.8432C8.50536 22.2788 3.48849 23.0668 1.52877 23.2465C1.07537 23.2881 0.712585 22.9256 0.753378 22.4721C0.930616 20.5018 1.71093 15.4397 5.1235 12.0004C1.71061 8.56115 0.930607 3.49809 0.753378 1.52779C0.71266 1.07434 1.07542 0.711826 1.52877 0.753375C3.48849 0.93311 8.67724 1.72116 12.0864 5.1567C15.4955 1.72158 20.5115 0.933113 22.4712 0.753375ZM9.53365 8.25045L7.00045 15.7504H8.66353L9.20846 14.0395H11.8579L12.4018 15.7504H14.0649L11.5337 8.25045H9.53365ZM14.9477 8.25045V15.7504H16.5004V8.25045H14.9477ZM10.5629 9.96431L11.4653 12.8022H9.60201L10.5053 9.96431H10.5629Z" fill="var(--custom-ai-color)" />
+              </svg>
+            </span>
+          </CustomTooltip>
         </div>
       </div>
       {feedbackFormUrl && (

@@ -73,6 +73,11 @@ export class CompileTabLogic {
     await this.setCompilerConfigContent()
   }
 
+  /** IR-based code generation (solc `viaIR`), which compiles contracts that otherwise fail with "Stack too deep". */
+  setViaIR (viaIR: boolean) {
+    this.compiler.set('viaIR', viaIR)
+  }
+
   setRuns (runs) {
     this.runs = runs
     this.api.setCompilerQueryParameters({ runs: this.runs })

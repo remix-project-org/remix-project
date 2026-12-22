@@ -1,8 +1,8 @@
-import { ToolUIStringRegistry, truncateAddress } from './types'
+import { ToolUIStringRegistry } from './types'
 
 export const debuggingToolStrings: ToolUIStringRegistry = {
   debug_transaction: (args) =>
-    args.txHash ? `Debugging transaction ${truncateAddress(args.txHash)}` : 'Debugging transaction...',
+    args.txHash ? `Debugging transaction ${args.txHash}` : 'Debugging transaction...',
 
   start_debug_session: () =>
     'Starting debug session...',

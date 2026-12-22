@@ -41,6 +41,9 @@ export interface AuditMatchContract {
   contractNames?: string[]
 }
 
+/** Most categories one AI match may return; the prompt, schema, filter and plugin all use it. */
+export const AUDIT_MAX_MATCHES = 25
+
 export interface AuditMatchRequest {
   contract: AuditMatchContract
   taxonomy: AuditTaxonomyEntry[]
@@ -210,7 +213,7 @@ function coerceConfidence(value: unknown): AuditMatchConfidence {
 export function filterAuditMatches(
   parsed: unknown,
   allowedPaths: string[],
-  maxMatches = 12
+  maxMatches = AUDIT_MAX_MATCHES
 ): { matches: AuditMatch[]; discarded: string[] } {
   const empty = { matches: [] as AuditMatch[], discarded: [] as string[] }
   const rawMatches = (parsed as any)?.matches
@@ -336,24 +339,10 @@ export function computeLoadedCategories(data: AuditChecklistNode[] | undefined, 
 const baseName = (entry: string): string => entry.split('/').filter(Boolean).pop() ?? entry
 
 /**
- * The model picked for audits in the audit window. Saved apart from the chat
- * picker, which resets to Auto on reload, so an audit never silently runs on
- * whatever the chat was last switched to.
+ * Id of the one chat message that shows an audit run's progress, shared by the
+ * audit window (its first line) and the harness (every update after it).
  */
-export const AUDIT_MODEL_STORAGE_KEY = 'remix.audit.model'
-
-export function loadAuditModel(): { id: string, provider: string } | null {
-  try {
-    const saved = JSON.parse(localStorage.getItem(AUDIT_MODEL_STORAGE_KEY) || 'null')
-    return typeof saved?.id === 'string' && typeof saved?.provider === 'string' ? saved : null
-  } catch (e) {
-    return null
-  }
-}
-
-export function saveAuditModel(model: { id: string, provider: string }): void {
-  try { localStorage.setItem(AUDIT_MODEL_STORAGE_KEY, JSON.stringify({ id: model.id, provider: model.provider })) } catch (e) { /* storage blocked: the pick lasts this session */ }
-}
+export const auditMessageId = (contract: string, run: string): string => `audit-run:${contract}/${run}`
 
 /** A new run folder name, `run-YYYY-MM-DD-HHMMSS` in local time. */
 export function newRunId(now = new Date()): string {

@@ -209,8 +209,13 @@ class WorkspaceOperationQueue {
 
 const workspaceOperationQueue = new WorkspaceOperationQueue()
 
+/** Settles once the file panel has called setPlugin: `plugin` is undefined until then. */
+let markPluginReady: () => void
+const pluginReady = new Promise<void>((resolve) => { markPluginReady = resolve })
+
 export const setPlugin = (filePanelPlugin, reducerDispatch) => {
   plugin = filePanelPlugin
+  markPluginReady()
   dgitPlugin = filePanelPlugin
   dispatch = reducerDispatch
   dgitPlugin.on('dgitApi', 'checkout', async () => {
@@ -1185,6 +1190,9 @@ export const uploadFolder = async (target, targetFolder: string, cb?: (err: Erro
 
 export type WorkspaceType = { name: string; isGitRepo: boolean; hasGitSubmodules: boolean; branches?: { remote: any; name: string }[]; currentBranch?: string; remoteId?: string; cloudUuid?: string }
 export const getWorkspaces = async (): Promise<WorkspaceType[]> | undefined => {
+  // Callers outside the file panel (the top bar's workspace menu) can run before the file
+  // panel sets the plugin up; they used to fail on `plugin.fileProviders` and get an empty list.
+  if (!plugin) await pluginReady
   return workspaceOperationQueue.run(async function getWorkspaces() {
     try {
       // ── Cloud mode: return cloud workspaces from the store ──

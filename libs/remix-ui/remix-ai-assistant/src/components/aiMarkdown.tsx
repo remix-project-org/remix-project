@@ -77,8 +77,15 @@ export const CodeBlock: React.FC<{ code: string, language: string }> = ({ code, 
   )
 }
 
+/**
+ * Links to a workspace file: `[name](#remix-open:<encoded path>)`. A page anchor
+ * survives the sanitizer (a custom scheme would not); clicking opens the file
+ * in the editor instead of a browser tab.
+ */
+const OPEN_FILE_LINK = /^#(?:user-content-)?remix-open:(.+)$/
+
 /** Markdown of an answer. Plain elements, styled by `.ai-md` in remix-ai-assistant.css. */
-export const AiMarkdown: React.FC<{ content: string }> = ({ content }) => (
+export const AiMarkdown: React.FC<{ content: string, onOpenFile?: (path: string) => void }> = ({ content, onOpenFile }) => (
   <div className="ai-md">
     <ReactMarkdown
       remarkPlugins={[[remarkGfm, {}]]}
@@ -94,7 +101,11 @@ export const AiMarkdown: React.FC<{ content: string }> = ({ content }) => (
         },
         // The code block brings its own frame.
         pre: ({ children }) => <>{children}</>,
-        a: ({ node, ...props }) => <a target="_blank" rel="noopener noreferrer" {...props} />,
+        a: ({ node, href, ...props }) => {
+          const file = onOpenFile && OPEN_FILE_LINK.exec(href || '')?.[1]
+          if (file) return <a href={href} data-id="ai-open-file-link" {...props} onClick={(e) => { e.preventDefault(); onOpenFile(decodeURIComponent(file)) }} />
+          return <a target="_blank" rel="noopener noreferrer" href={href} {...props} />
+        },
         table: ({ node, ...props }) => (
           <div className="ai-md-table">
             <table {...props} />

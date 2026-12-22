@@ -2576,9 +2576,11 @@ body.ai-panel-resizing {
 
 .ai-activity-toggle {
   align-self: flex-start;
+  max-width: 100%;
   border: 0;
   background: none;
   padding: 2px 0;
+  text-align: left;
 }
 
 .ai-activity-toggle:hover {
@@ -2592,6 +2594,10 @@ body.ai-panel-resizing {
 .ai-activity-sub {
   padding-left: 20px;
   font-size: 11.5px;
+}
+
+.ai-activity-sub > i:first-child {
+  font-size: 9px;
 }
 
 /* Task plan */
@@ -2670,6 +2676,12 @@ body.ai-panel-resizing {
   background: var(--custom-ai-color);
   opacity: 0.3;
   animation: ai-thinking-dot 1.2s infinite;
+}
+
+/* A harness message still working (audit progress): its running step in the working dots' colour */
+.ai-turn-ai.is-working .ai-md ins {
+  color: var(--custom-ai-color);
+  text-decoration: none;
 }
 
 .ai-thinking span:nth-child(2) { animation-delay: 0.2s; }

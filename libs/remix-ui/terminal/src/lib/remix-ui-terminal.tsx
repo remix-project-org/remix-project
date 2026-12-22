@@ -29,6 +29,7 @@ import parse from 'html-react-parser'
 import { EMPTY_BLOCK, KNOWN_TRANSACTION, RemixUiTerminalProps, SET_ISVM, SET_OPEN, UNKNOWN_TRANSACTION, COPYABLE_VALUES } from './types/terminalTypes'
 import { wrapScript } from './utils/wrapScript'
 import { TerminalContext } from './context'
+import { scrollIntoContainer } from '@remix-ui/helper'
 
 /* eslint-disable-next-line */
 export interface ClipboardEvent<T = Element> extends SyntheticEvent<T, any> {
@@ -172,7 +173,8 @@ export const RemixUiTerminal = (props: RemixUiTerminalProps) => {
   }, [props.isDebugging, isDebuggerActive, props.plugin])
 
   const scrollToBottom = () => {
-    messagesEndRef.current && messagesEndRef.current.scrollIntoView({ behavior: 'smooth' })
+    // scroll only the journal; scrollIntoView would also scroll the host page when embedded in an iframe
+    scrollIntoContainer(messagesEndRef.current, { behavior: 'smooth', block: 'end' })
   }
 
   useEffect(() => {

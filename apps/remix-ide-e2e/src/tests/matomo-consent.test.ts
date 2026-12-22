@@ -232,10 +232,10 @@ function checkLastEventMode(browser: NightwatchBrowser, expectedMode: 'cookie' |
             const events = debugHelpers.getEvents();
             if (events.length === 0) return { error: 'No events found' };
             
-            // Filter out bot-detection and landingPage (consent modal) events to find last user navigation event
+            // Filter out bot-detection, landingPage (consent modal) and background WorkspaceStorage events to find last user navigation event
             const userEvents = events.filter(e => {
                 const category = e.e_c || e.category || '';
-                return category !== 'bot-detection' && category !== 'landingPage';
+                return category !== 'bot-detection' && category !== 'landingPage' && category !== 'WorkspaceStorage';
             });
             
             if (userEvents.length === 0) return { error: 'No user navigation events found (only bot-detection/landingPage events)' };
@@ -371,7 +371,7 @@ function verifyEventExists(browser: NightwatchBrowser, expectedMode: string, exp
             // Filter out bot-detection and landingPage events
             const userEvents = events.filter(e => {
                 const category = e.e_c || e.category || '';
-                return category !== 'bot-detection' && category !== 'landingPage';
+                return category !== 'bot-detection' && category !== 'landingPage' && category !== 'WorkspaceStorage';
             });
             
             // Show all events for debugging
@@ -621,10 +621,10 @@ function verifyEventTracking(browser: NightwatchBrowser, expectedCategory: strin
             const events = debugHelpers.getEvents();
             if (events.length === 0) return { error: 'No events found' };
             
-            // Filter out bot-detection and landingPage (consent modal) events to find last user navigation event
+            // Filter out bot-detection, landingPage (consent modal) and background WorkspaceStorage events to find last user navigation event
             const userEvents = events.filter(e => {
                 const category = e.e_c || e.category || '';
-                return category !== 'bot-detection' && category !== 'landingPage';
+                return category !== 'bot-detection' && category !== 'landingPage' && category !== 'WorkspaceStorage';
             });
             
             if (userEvents.length === 0) return { error: 'No user navigation events found (only bot-detection/landingPage events)' };

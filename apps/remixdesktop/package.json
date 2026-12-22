@@ -81,7 +81,7 @@
     "electron-is-dev": "^3.0.1",
     "electron-updater": "^6.1.8",
     "express": "^4.21.2",
-    "isomorphic-git": "^1.24.2",
+    "isomorphic-git": "^1.38.8",
     "json-bigint": "^1.0.0",
     "lunr": "^2.3.9",
     "matomo-tracker": "^2.2.4",
@@ -89,7 +89,7 @@
     "octokit": "^3.1.2",
     "puppeteer": "^24.3.0",
     "semver": "^7.5.4",
-    "ws": "^8.18.0"
+    "ws": "^8.23.0"
   },
   "optionalDependencies": {
     "@remix-project/remix-ws-templates": "^1.0.27"

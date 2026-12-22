@@ -69,7 +69,7 @@ async function resolveSolidityPath(
  */
 export class SolidityCompileHandler extends BaseToolHandler {
   name = 'solidity_compile';
-  description = 'Compile one Solidity file. Reads the source itself — never read_file first.';
+  description = 'Compile one Solidity file. Reads the source itself — never read_file first. If it fails with "Stack too deep", compile again with viaIR: true.';
   inputSchema = {
     type: 'object',
     properties: {
@@ -97,6 +97,10 @@ export class SolidityCompileHandler extends BaseToolHandler {
         description: 'EVM version target',
         enum: ['osaka', 'london', 'berlin', 'istanbul', 'petersburg', 'constantinople', 'byzantium'],
         default: 'london'
+      },
+      viaIR: {
+        type: 'boolean',
+        description: 'Compile through the IR pipeline (with the optimizer on). Use it for "Stack too deep" errors. Omit to follow the compiler panel setting.'
       }
     },
     required: ['filePath']
@@ -114,7 +118,8 @@ export class SolidityCompileHandler extends BaseToolHandler {
       version: 'string',
       optimize: 'boolean',
       runs: 'number',
-      evmVersion: 'string'
+      evmVersion: 'string',
+      viaIR: 'boolean'
     });
     if (types !== true) return types;
 
@@ -151,6 +156,11 @@ export class SolidityCompileHandler extends BaseToolHandler {
           evmVersion: args.evmVersion || 'london',
           language: 'Solidity'
         };
+      }
+
+      // Asked for this compile: IR pipeline with the optimizer on, as the panel toggle does.
+      if (args.viaIR !== undefined) {
+        compilerConfig = { ...compilerConfig, viaIR: args.viaIR, ...(args.viaIR ? { optimize: true, runs: compilerConfig.runs || 200 } : {}) }
       }
 
       let compilationResult: any;

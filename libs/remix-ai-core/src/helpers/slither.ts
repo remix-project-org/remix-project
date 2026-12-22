@@ -7,6 +7,8 @@
  * It does not load a repo's slither.config.json, remappings or foundry.toml.
  */
 
+import { getRemixAuthHeader } from '../inferencers/auth'
+
 export interface SlitherDetector {
   check: string
   impact: string
@@ -98,7 +100,6 @@ export function isDependencyPath (path?: string): boolean {
     path.startsWith('lib/forge-std/') || /^(@|https?:\/\/|github\.com\/|npm:)/.test(path)
 }
 
-
 /**
  * What the Slither service is sent for a compiled file. The version is the
  * compiler's current one, as the pre-deploy panel sends it: a stored build's
@@ -111,14 +112,19 @@ export function slitherRequest (compilation: { source: { sources: Record<string,
 /** A hung service would hold the audit (and its run lock) forever. */
 export const SLITHER_TIMEOUT_MS = 120_000
 
-/** Send sources to the hosted Slither service and read its answer. Rejects only when the service can't be reached or times out. */
+/**
+ * Send sources to the hosted Slither service and read its answer. Rejects only
+ * when the service can't be reached, refuses or times out. The MCP gateway only
+ * lets signed-in users run Slither, so the user's token goes with every request.
+ */
 export async function runSlitherService (url: string, sources: Record<string, { content: string }>, version: string): Promise<SlitherReport> {
   const response = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...getRemixAuthHeader() },
     body: JSON.stringify({ sources, version }),
     signal: AbortSignal.timeout(SLITHER_TIMEOUT_MS)
   })
+  if (response.status === 401) throw new Error('sign in to Remix to run Slither')
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   const { analysis } = await response.json()
   return parseSlitherAnalysis(analysis)

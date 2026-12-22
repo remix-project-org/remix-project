@@ -42,6 +42,8 @@ interface AiChatPromptAreaProps {
     isStreaming: boolean
     handleSend: () => void
     stopRequest: () => void
+    harnessWorking?: boolean
+    stopHarness?: () => void
     handleSetModel: () => void
     handleGenerateWorkspace: () => void
     dispatchActivity: (type: string, payload?: any) => void
@@ -222,6 +224,8 @@ export default function AiChatPromptArea(props: AiChatPromptAreaProps) {
         selectedModel={props.selectedModel}
         selectedOllamaModel={props.selectedOllamaModel}
         stopRequest={props.stopRequest}
+        harnessWorking={props.harnessWorking}
+        stopHarness={props.stopHarness}
         handleLoadSkills={props.handleLoadSkills}
         usingOwnApiKey={props.usingOwnApiKey}
         aiRoute={props.aiRoute}

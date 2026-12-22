@@ -204,24 +204,3 @@ export function frontierAlternativesFor(
   return selectFrontierModels(models, limit, random)
 }
 
-export { isAutoModelId }
-
-/**
- * The catalogue entry for the audit's model. `missing` when the catalogue no
- * longer has it (renamed, removed): the caller says so and uses the chat
- * model. `unavailable` carries the reason to show: the backend's outage
- * message, or the plan limit.
- */
-export function resolveAuditModel(models: ReadonlyArray<AIModel>, id: string, provider: string):
-  { kind: 'model', model: AIModel } | { kind: 'missing' } | { kind: 'unavailable', message: string } {
-  const model = findModel(models, id, provider)
-  if (!model) return { kind: 'missing' }
-  if (model.available !== false) return { kind: 'model', model }
-  const name = model.displayName || model.id
-  return {
-    kind: 'unavailable',
-    message: model.reason === 'model_unavailable'
-      ? `${name} is unavailable right now: ${model.unavailableMessage}. Pick another model in the audit window.`
-      : `${name} is not available on your plan. Pick another model in the audit window.`
-  }
-}

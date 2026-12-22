@@ -27,8 +27,8 @@ describe('compiler-input', () => {
 describe('compilerInputForConfigFile', () => {
   const sources = { 'contracts/A.sol': { content: 'contract A {}' } }
 
-  test('adds remappings.txt without changing the stored config', () => {
-    const config = { language: 'Solidity', settings: { viaIR: true, remappings: ['a/=lib/a/'] } }
+  test('adds remappings.txt without changing the stored config', () =>{
+    const config = { language: 'Solidity', settings: { viaIR: true, remappings: ['a/=lib/a/']} }
     const first = JSON.parse(compilerInputForConfigFile(sources, config, ['@oz/=lib/oz/']))
     const second = JSON.parse(compilerInputForConfigFile(sources, config, ['@oz/=lib/oz/']))
     expect(first.settings.remappings).toEqual(['a/=lib/a/', '@oz/=lib/oz/'])
@@ -42,12 +42,12 @@ describe('compilerInputForConfigFile', () => {
   test('a config without outputSelection still asks solc for contracts', () => {
     const input = JSON.parse(compilerInputForConfigFile(sources, { language: 'Solidity', settings: { optimizer: { enabled: true, runs: 200 } } }))
     expect(input.settings.outputSelection['*']['*']).toContain('evm.bytecode')
-    const custom = { '*': { '*': ['abi'] } }
+    const custom = { '*': { '*': ['abi']} }
     expect(JSON.parse(compilerInputForConfigFile(sources, { language: 'Solidity', settings: { outputSelection: custom } })).settings.outputSelection).toEqual(custom)
   })
 
   test('Yul drops remappings', () => {
-    const input = JSON.parse(compilerInputForConfigFile(sources, { language: 'Yul', settings: { remappings: ['a/=b/'] } }, ['c/=d/']))
+    const input = JSON.parse(compilerInputForConfigFile(sources, { language: 'Yul', settings: { remappings: ['a/=b/']} }, ['c/=d/']))
     expect(input.settings.remappings).toBeUndefined()
   })
 })

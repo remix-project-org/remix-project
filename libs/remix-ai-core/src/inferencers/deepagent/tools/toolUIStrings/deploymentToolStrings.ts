@@ -1,4 +1,4 @@
-import { ToolUIStringRegistry, getFileName, truncateAddress } from './types'
+import { ToolUIStringRegistry, truncateAddress } from './types'
 
 export const deploymentToolStrings: ToolUIStringRegistry = {
   deploy_contract: (args) =>
@@ -35,13 +35,13 @@ export const deploymentToolStrings: ToolUIStringRegistry = {
     args.address ? `Setting account to ${truncateAddress(args.address)}` : 'Setting selected account...',
 
   run_script: (args) =>
-    args.scriptPath ? `Running script ${getFileName(args.scriptPath)}` : 'Running script...',
+    args.scriptPath ? `Running script ${args.scriptPath}` : 'Running script...',
 
   execute_script: (args) =>
-    args.path ? `Executing script ${getFileName(args.path)}` : 'Executing script...',
+    args.path ? `Executing script ${args.path}` : 'Executing script...',
 
   get_transaction: (args) =>
-    args.hash ? `Retrieving transaction ${truncateAddress(args.hash)}` : 'Retrieving transaction...',
+    args.hash ? `Retrieving transaction ${args.hash}` : 'Retrieving transaction...',
 
   get_contract_code: (args) =>
     args.address ? `Getting contract code at ${truncateAddress(args.address)}` : 'Getting contract code...',

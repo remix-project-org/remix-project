@@ -11,7 +11,7 @@ import {
 } from '../types/mcpTools';
 import { Plugin } from '@remixproject/engine';
 import { CompilerAbstract } from "@remix-project/remix-solidity";
-import { newRunId, loadAuditModel } from '../../helpers/auditTaxonomy';
+import { newRunId } from '../../helpers/auditTaxonomy';
 import { slitherRequest, runSlitherService, slitherBrief } from '../../helpers/slither';
 import type { ChecklistAuditJob } from '../../helpers/checklistAudit';
 
@@ -121,19 +121,17 @@ export class StartChecklistAuditHandler extends BaseToolHandler {
       if (!checklists.length) {
         return this.createErrorResult(`No checklists are saved in ${checklistDir}/. Ask the user to pick them in the audit checklist modal.`);
       }
+      // Not compiled: still audited, from source, without Slither; the run's message and this result say so.
       const compiled: CompilerAbstract = await plugin.call('compilerArtefacts' as any, 'getCompilerAbstract', args.filePath).catch(() => null);
-      if (!compiled?.source?.sources) {
-        return this.createErrorResult(`${args.filePath} is not compiled. Compile it, then call start_checklist_audit again: the audit needs the artifacts for Slither.`);
-      }
-      const auditModel = loadAuditModel();
+      const compileError = compiled?.source?.sources ? undefined : 'not compiled before the audit';
       const job: ChecklistAuditJob = {
         contract: args.contract,
         file: args.filePath,
         checklistDir,
         checklists,
         run: args.run || newRunId(),
-        model: auditModel?.id || remixAI.selectedModelId || undefined,
-        modelProvider: auditModel?.provider
+        model: remixAI.selectedModelId || undefined,
+        compileError
       };
       // Not awaited: a run takes up to an hour and reports to the chat itself.
       void remixAI.run_checklist_audit(job);
@@ -141,7 +139,8 @@ export class StartChecklistAuditHandler extends BaseToolHandler {
         started: true,
         runFolder: `audit_reports/${job.contract}/${job.run}`,
         checklists,
-        note: 'The audit runs in the background. Progress, retry buttons and the final summary.md appear in the chat by themselves.'
+        note: 'The audit runs in the background. Progress, retry buttons and the final summary.md appear in the chat by themselves.' +
+          (compileError ? ` ${args.filePath} is not compiled, so this is a source-level audit without Slither; compile it and run the audit again to include Slither.` : '')
       });
     } catch (error) {
       return this.createErrorResult(`Could not start the audit: ${error.message}`);
