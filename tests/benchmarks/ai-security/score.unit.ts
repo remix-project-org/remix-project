@@ -1,7 +1,7 @@
 import * as assert from 'assert'
 import fs from 'fs'
 import path from 'path'
-import { ExpectedContract, scoreCheck } from './score'
+import { ExpectedContract, lightCheckFindings, scoreCheck } from './score'
 
 const EXPECTED: Record<string, ExpectedContract> = JSON.parse(fs.readFileSync(path.join(__dirname, 'expected.json'), 'utf8'))
 
@@ -39,4 +39,17 @@ describe('ai-security scoring', () => {
     const note = scoreCheck(EXPECTED['RB-009'], [{ severity: 'info', title: 'External call (withdraw)', message: 'not exploitable' }])
     assert.strictEqual(note.falsePositive, false)
   })
+
+  it('rates a light check like the Pre-deploy panel rates an AI answer', () => {
+    const structured = lightCheckFindings({ Answer: 'Yes', Findings: [
+      { title: 'Reentrancy in withdraw', severity: 'critical', exploitable: true, location: 'withdraw' },
+      { title: 'Guarded external call', severity: 'high', exploitable: false }
+    ]})
+    assert.deepStrictEqual(structured.map((f) => f.severity), ['high', 'info'], 'critical maps to high; not exploitable is a note')
+    assert.strictEqual(structured[0].title, 'Reentrancy in withdraw (withdraw)')
+    assert.deepStrictEqual(lightCheckFindings({ Answer: 'Yes', Reason: ['withdraw can be re-entered'] }).map((f) => f.severity), ['high'])
+    assert.deepStrictEqual(lightCheckFindings({ Answer: 'No', Reason: ['style only'] }).map((f) => f.severity), ['info'])
+    assert.deepStrictEqual(lightCheckFindings({ Answer: 'No', Reason: [] }), [])
+  })
 })
+

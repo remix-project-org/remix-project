@@ -6,7 +6,7 @@
  * barrel into their bundle.
  */
 
-import { AIModel, isAutoModelId, isOpenRouterRouted } from '../types/models'
+import { AIModel, findModel, isAutoModelId, isOpenRouterRouted } from '../types/models'
 
 /**
  * Frontier model lines, grouped by the vendor family they belong to.

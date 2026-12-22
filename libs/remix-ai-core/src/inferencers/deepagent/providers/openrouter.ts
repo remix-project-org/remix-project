@@ -46,6 +46,7 @@ export const openrouterAdapter: ProviderAdapter = {
       // The SDK takes no custom fetch, so it carries the retry budget itself.
       maxRetries: SDK_MAX_RETRIES,
       callbacks: modelCallbacks(label),
+      reportServedModel: !selection.quiet,
       plugins: OPENROUTER_PLUGINS,
       provider: selection.hostOrder?.length ? { ...OPENROUTER_PROVIDER_PREFERENCES, order: selection.hostOrder } : OPENROUTER_PROVIDER_PREFERENCES,
       ...(fallbackModels.length > 0 ? { models: fallbackModels } : {}),

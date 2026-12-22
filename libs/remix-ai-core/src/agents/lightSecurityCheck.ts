@@ -117,7 +117,7 @@ export function isDecisiveVerdict (result: SecurityCheck | null | undefined): bo
 export async function runLightSecurityCheck (input: LightSecurityCheckInput): Promise<SecurityCheck> {
   const model = await createModelInstance(
     // no fallback list: OpenRouter would serve a fallback (often a pricier one) instead of the pinned model
-    { provider: 'openrouter', modelId: input.modelId || LIGHT_SECURITY_CHECK_DEFAULT_MODEL, fallbacks: false, hostOrder: LIGHT_SECURITY_CHECK_HOSTS },
+    { provider: 'openrouter', modelId: input.modelId || LIGHT_SECURITY_CHECK_DEFAULT_MODEL, fallbacks: false, quiet: true, hostOrder: LIGHT_SECURITY_CHECK_HOSTS },
     LIGHT_SECURITY_CHECK_MAX_TOKENS,
     input.userApiKeys
   )
