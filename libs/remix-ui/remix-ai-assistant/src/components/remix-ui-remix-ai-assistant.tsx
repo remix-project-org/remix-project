@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 //@ts-ignore
 import '../css/remix-ai-assistant.css'
 
-import { ChatCommandParser, GenerationParams, ChatHistory, HandleStreamResponse, AIModel, ANONYMOUS_FALLBACK_MODELS, remixAILogger, modelKey, parseModelKey, findModel, applyByokKeyPolicy, BYOK_API_KEY_SETTINGS, modelTransportProvider, onApiKeysChange, isAutoModelId, isCheapModel, modelSupportsVision, describeCaptureError, HARNESS_ACTION_PREFIX, type ChatAttachment, type ModelTransport } from '@remix/remix-ai-core'
+import { ChatCommandParser, GenerationParams, ChatHistory, HandleStreamResponse, AIModel, ANONYMOUS_FALLBACK_MODELS, remixAILogger, modelKey, parseModelKey, findModel, applyByokKeyPolicy, BYOK_API_KEY_SETTINGS, modelTransportProvider, onApiKeysChange, onDeepAgentApiKeysChanged, testApiKey, OPENROUTER_API_KEY_SETTING, isAutoModelId, isCheapModel, modelSupportsVision, describeCaptureError, HARNESS_ACTION_PREFIX, type ChatAttachment, type ModelTransport } from '@remix/remix-ai-core'
 import { ToolApprovalRequest, ApiKeyErrorEvent, SCREEN_CAPTURE_SETTING, type ApprovalScope, AIFileChange, AIFileChangeRecord, type ToolStep } from '@remix/remix-ai-core'
 import { ScreenCaptureConsentCard } from './ScreenCaptureConsentCard'
 import { isFrontierModelId, isHighCostModelId, isSubstituteModel } from '@remix/remix-ai-core/model-tiers'
@@ -25,6 +25,7 @@ import { ChatHistorySidebar } from './chatHistorySidebar'
 import { AIPanelBackButton } from './aiPanel'
 import AiChatPromptArea from './aiChatPromptArea'
 import { CooldownBanner } from './cooldownBanner'
+import { OpenRouterKeyCard } from './OpenRouterKeyCard'
 import { ChatNoticeStrip, type ChatNoticeDisplay, type ChatNoticeActionDisplay } from './chatNoticeStrip'
 import { useModelAccess } from '../hooks/useModelAccess'
 import { useAttachments, captureIdeScreenshot } from '../hooks/useAttachments'
@@ -152,7 +153,7 @@ const THINKING_MIN_VISIBLE_MS = 2000
 const NO_STALE_KEYS = new Set<string>()
 
 /** Chat notices raised by this component rather than read from assistantState. */
-const LOCAL_CHAT_NOTICE_CODES = new Set(['MODEL_SUBSTITUTED', 'AUDIT_MODEL_HINT'])
+const LOCAL_CHAT_NOTICE_CODES = new Set(['MODEL_SUBSTITUTED', 'AUDIT_MODEL_HINT', 'API_KEY_REQUIRED'])
 // Characters of answer text kept to place a file change in the answer
 const CHANGE_ANCHOR_LENGTH = 40
 // Names an editor diff side after its content: the editor reuses a model with the same name without updating it
@@ -383,6 +384,36 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
     setChatNotice(null)
     try { void props.plugin.call('assistantState' as any, 'dismissChatNotice') } catch { /* noop */ }
   }, [props.plugin])
+
+  // Shown instead of sending when no OpenRouter key is stored (see assistantState.requireReady).
+  const [keyCardOpen, setKeyCardOpen] = useState(false)
+  useEffect(() => {
+    const open = () => setKeyCardOpen(true)
+    props.plugin.on('assistantState' as any, 'keyRequired', open)
+    return () => { props.plugin.off('assistantState' as any, 'keyRequired') }
+  }, [props.plugin])
+
+  const saveOpenRouterKey = useCallback(async (key: string): Promise<string | null> => {
+    const trimmed = key.trim()
+    const result = await testApiKey('openrouter', trimmed)
+    if (!result.isValid) return result.error || 'This key was rejected by OpenRouter'
+    await props.plugin.call('config' as any, 'setAppParameter', `settings/${OPENROUTER_API_KEY_SETTING}`, trimmed)
+    await props.plugin.call('config' as any, 'setAppParameter', 'settings/deepagent-api-keys-config', true)
+    onDeepAgentApiKeysChanged()
+    setKeyCardOpen(false)
+    return null
+  }, [props.plugin])
+
+  const skipKeyCard = useCallback(() => {
+    setKeyCardOpen(false)
+    setChatNotice({
+      severity: 'info',
+      code: 'API_KEY_REQUIRED',
+      title: 'Message not sent',
+      message: 'Remix AI needs your OpenRouter API key. Add one under Settings → RemixAI Assistant → Bring Your Own API Keys, or send a message again to be asked here.',
+      actionable: false
+    })
+  }, [])
 
   const handleChatNoticeAction = useCallback(async (action: ChatNoticeActionDisplay) => {
     if (!action?.plugin || !action?.method) return
@@ -2454,7 +2485,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
       // feature-blocked this opens planManager with the right reason and
       // returns false so we never show an orphan user bubble + null error.
       try {
-        const ready = await props.plugin.call('assistantState' as any, 'requireReady')
+        const ready = await props.plugin.call('assistantState' as any, 'requireReady', { local: selectedModel?.provider === 'ollama' })
         if (!ready) return
       } catch { /* assistantState not active — fall through to legacy behaviour */ }
 
@@ -2880,7 +2911,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
     // requireReady opens planManager and returns false — we preserve the
     // typed prompt (which can be long) so it isn't silently wiped.
     try {
-      const ready = await props.plugin.call('assistantState' as any, 'requireReady')
+      const ready = await props.plugin.call('assistantState' as any, 'requireReady', { local: selectedModelRef.current?.provider === 'ollama' })
       if (!ready) return
     } catch { /* assistantState not active — fall through, sendPrompt will retry the check */ }
 
@@ -3598,6 +3629,11 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
                 setCooldownDisplay(null)
               }}
             />
+          )}
+          {keyCardOpen && (
+            <div className="rai-panel-strip">
+              <OpenRouterKeyCard onSave={saveOpenRouterKey} onSkip={skipKeyCard} />
+            </div>
           )}
           {chatNotice && (
             <div className="rai-panel-strip">

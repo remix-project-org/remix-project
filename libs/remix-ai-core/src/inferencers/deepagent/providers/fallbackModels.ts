@@ -104,6 +104,8 @@ export function openrouterFallbackModels(
   // more sibling rather than shortening the chain.
   const backstops = OPENROUTER_BACKSTOP_MODELS.filter(id => id !== selection.modelId && sameVendor(id))
   const target = catalog.find(m => m.id === selection.modelId)
+  // A free pick must never fall through to a paid model on the user's own key.
+  if (target?.free) return []
 
   const similar = target
     ? catalog

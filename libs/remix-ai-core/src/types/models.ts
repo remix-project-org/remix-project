@@ -39,6 +39,8 @@ export interface AIModel {
   /** The backend's refusal message when reason is 'model_unavailable' (an outage, not a plan limit). */
   unavailableMessage?: string
   requireAPIKey?: boolean
+  /** OpenRouter lists no cost for this model, so a key with no credit can still use it. */
+  free?: boolean
   /** Backend ordering hint. */
   sortOrder: number
   /** Max output tokens this model accepts. Backend `max_output_tokens`. */
@@ -252,6 +254,49 @@ export function parseAIModelsFromPermissions(permissions: any): AIModel[] | null
     parsed.push(OLLAMA_MODEL)
   }
   return parsed
+}
+
+/**
+ * Builds the catalogue straight from OpenRouter's public `/api/v1/models` rows.
+ * Capabilities come from the row itself: `supported_parameters` for tools and
+ * reasoning, `architecture.input_modalities` for images. Free models first,
+ * the first free tool-capable one is the default.
+ */
+export function parseOpenRouterModels(rows: any): AIModel[] {
+  if (!Array.isArray(rows)) return []
+  const models = rows
+    .filter((m: any) => typeof m?.id === 'string' && m.id && !isNonChatVariantId(m.id))
+    // Image/audio generators have no text output and cannot chat.
+    .filter((m: any) => !Array.isArray(m.architecture?.output_modalities) || m.architecture.output_modalities.includes('text'))
+    .map((m: any): AIModel => {
+      const params: string[] = Array.isArray(m.supported_parameters) ? m.supported_parameters : []
+      const inputs: string[] = Array.isArray(m.architecture?.input_modalities) ? m.architecture.input_modalities : []
+      const isZero = (v: unknown) => v != null && v !== '' && Number(v) === 0
+      const free = isZero(m.pricing?.prompt) && isZero(m.pricing?.completion)
+      return {
+        id: m.id,
+        provider: 'openrouter',
+        routeProvider: 'openrouter',
+        displayName: typeof m.name === 'string' && m.name ? m.name : m.id,
+        description: typeof m.description === 'string' ? m.description : '',
+        category: 'general',
+        capabilities: ['chat', 'code', ...(params.includes('tools') ? ['tools'] : []), ...(inputs.includes('image') ? ['vision'] : [])],
+        isDefault: false,
+        requiresAuth: false,
+        requiredFeature: null,
+        available: true,
+        free,
+        sortOrder: 0,
+        contextWindow: positiveNumber(m.top_provider?.context_length ?? m.context_length),
+        maxOutputTokens: positiveNumber(m.top_provider?.max_completion_tokens),
+        supportsReasoning: params.includes('reasoning')
+      }
+    })
+    .sort((a, b) => Number(!!b.free) - Number(!!a.free))
+    .map((m, i) => ({ ...m, sortOrder: i }))
+  const def = models.find((m) => m.free && m.capabilities.includes('tools'))
+  if (def) def.isDefault = true
+  return models
 }
 
 /** Settings key holding the user's own AWS Bedrock bearer token. */

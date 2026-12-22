@@ -1,13 +1,7 @@
 import { ChatOpenRouter } from '@langchain/openrouter'
 import { getLangfuseUserId } from '../../../helpers/langfuse'
-import { getRemixAuthHeader } from '../../auth'
 import { getCurrentSessionId } from '../helpers/runContext'
 import { remixAILogger } from '../../../helpers/logger'
-
-type HeaderMap = Record<string, string>
-
-/** `buildHeaders` is a plain prototype method, but private in the typings. */
-const buildOpenRouterHeaders = (ChatOpenRouter.prototype as any).buildHeaders as (this: unknown) => HeaderMap
 
 /**
  * Read the served model out of the first SSE frames without disturbing the
@@ -82,14 +76,4 @@ export class RemixChatOpenRouter extends ChatOpenRouter {
       ...(user ? { user } : {})
     }
   }
-}
-
-export class ProxyChatOpenRouter extends RemixChatOpenRouter {}
-
-// Patched onto the prototype rather than declared: TypeScript forbids
-// overriding a member the base class declares private.
-;(ProxyChatOpenRouter.prototype as any).buildHeaders = function (this: unknown): HeaderMap {
-  const { Authorization, ...headers } = buildOpenRouterHeaders.call(this)
-  const auth = getRemixAuthHeader()
-  return auth.Authorization ? { ...headers, Authorization: auth.Authorization } : headers
 }

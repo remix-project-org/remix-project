@@ -2,7 +2,7 @@ import { ViewPlugin } from '@remixproject/engine-web'
 import React, { useState, useReducer, useEffect, useContext, useMemo } from 'react' // eslint-disable-line
 import Fuse from 'fuse.js'
 import { EtherscanConfigDescription, GitHubCredentialsDescription, SindriCredentialsDescription, TheGraphConfigDescription, ZkVerifyCredentialsDescription } from '@remix-ui/helper'
-import { AppConfig, FeatureGroup } from '@remix-api'
+import { AppConfig } from '@remix-api'
 import { AppContext, useAuth } from '@remix-ui/app'
 
 import { initialState, settingReducer } from './settingsReducer'
@@ -389,49 +389,14 @@ export const RemixUiSettings = (props: RemixUiSettingsProps) => {
     themeQuality: themes.light
   })
   const [visibleSections, setVisibleSections] = useState<SettingsSection[]>(settingsSections)
-  const [featureGroups, setFeatureGroups] = useState<FeatureGroup[]>([])
 
-  // Check if user can use their own API keys based on their plan
-  const canUseOwnApiKeys = useMemo(() => {
-    return features['ai:api-key']?.is_enabled === true
-  }, [features, featureGroups])
+  // Own API keys are the only way to use AI, whatever the plan
+  const canUseOwnApiKeys = true
 
   // Check if user has access to contextual editor feature (code analysis popover)
   const hasContextualEditorFeature = useMemo(() => {
     return features['ai:contextual-editor']?.is_enabled === true
   }, [features])
-
-  // Fetch user's feature groups on mount (for API keys feature)
-  useEffect(() => {
-    const fetchFeatureGroups = async () => {
-      try {
-        const permissions = await props.plugin.call('auth', 'getAllPermissions')
-        if (permissions?.feature_groups) {
-          setFeatureGroups(permissions.feature_groups)
-        } else {
-          setFeatureGroups([])
-        }
-      } catch (error) {
-        console.warn('[Settings] Failed to fetch feature groups:', error)
-        setFeatureGroups([])
-      }
-    }
-    fetchFeatureGroups()
-
-    // Listen for auth changes to update feature groups
-    const handleAuthChange = async () => {
-      await fetchFeatureGroups()
-    }
-    props.plugin.on('auth', 'authStateChanged', handleAuthChange)
-
-    return () => {
-      try {
-        props.plugin.off('auth', 'authStateChanged')
-      } catch (e) {
-        console.log(e)
-      }
-    }
-  }, [props.plugin])
 
   // Derive visible sections based on app config and user permissions
   const computeVisibleSections = (config: AppConfig, canUseApiKeys: boolean, hasContextualEditor: boolean): SettingsSection[] => {

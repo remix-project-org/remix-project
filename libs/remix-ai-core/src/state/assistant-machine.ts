@@ -664,7 +664,7 @@ export function selectAvailableModels(snap: AssistantSnapshot): AIModel[] {
 }
 
 /** Models the backend refused in the last MODEL_UNAVAILABLE_MS are offered as unavailable, with the backend's message. */
-function markUnavailable(models: AIModel[], unavailable: AssistantSnapshot['unavailableModels'] = {}, now = Date.now()): AIModel[] {
+export function markUnavailable(models: AIModel[], unavailable: AssistantSnapshot['unavailableModels'] = {}, now = Date.now()): AIModel[] {
   return models.map((m) => {
     const hit = unavailable[m.id]
     return hit && now - hit.at < MODEL_UNAVAILABLE_MS ? { ...m, available: false, reason: 'model_unavailable', unavailableMessage: hit.message } : m
