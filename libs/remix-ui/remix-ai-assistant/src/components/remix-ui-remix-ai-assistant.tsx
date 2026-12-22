@@ -229,7 +229,8 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   // "Sign in to chat" affordance instead of a perpetually-disabled
   // "Initialising agents…" placeholder (the route will never become
   // ready until they authenticate).
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false)
+  // The user's own OpenRouter key is the credential now: no Remix login is needed to send or attach.
+  const isAuthenticated = true
 
   // Permission-derived state for the locked-model picker pills. Defaults
   // to 'hidden' so an unauthenticated/loading account never flashes a
@@ -798,7 +799,6 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
       // The assistantState `stateChanged` event isn't guaranteed to re-fire
       // on logout, so this is the reliable signal — same one the model
       // selector resets from below.
-      setIsAuthenticated(!!authState?.isAuthenticated)
 
       if (isRefreshing) return
 
@@ -1437,7 +1437,6 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
         cooldown: snap?.cooldown,
         ai_models_len: Array.isArray(snap?.permissions?.ai_models) ? snap.permissions.ai_models.length : 'absent'
       })
-      setIsAuthenticated(!!snap?.isAuthenticated)
       // Derive pill visibility from the same snapshot. `ai:modes_coming_soon`
       // wins over the specific entitlement so a soft-launch account never
       // exposes a working checkout pill.
@@ -1480,7 +1479,6 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
       try {
         const snap: any = await props.plugin.call('assistantState' as any, 'getSnapshot')
         if (snap) {
-          setIsAuthenticated(!!snap.isAuthenticated)
           // Reuse the same derivation as the event handler so the initial
           // pill state is correct without waiting for a stateChanged.
           onAssistantStateChange(snap)

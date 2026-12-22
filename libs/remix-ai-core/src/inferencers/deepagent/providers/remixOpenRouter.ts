@@ -1,5 +1,4 @@
 import { ChatOpenRouter } from '@langchain/openrouter'
-import { getLangfuseUserId } from '../../../helpers/langfuse'
 import { getCurrentSessionId } from '../helpers/runContext'
 import { remixAILogger } from '../../../helpers/logger'
 
@@ -68,12 +67,10 @@ export class RemixChatOpenRouter extends ChatOpenRouter {
   }
 
   invocationParams(options: this['ParsedCallOptions']) {
-    const user = getLangfuseUserId()
-    const sessionId = getCurrentSessionId() ?? user
+    const sessionId = getCurrentSessionId()
     return {
       ...super.invocationParams(options),
-      ...(sessionId ? { session_id: sessionId } : {}),
-      ...(user ? { user } : {})
+      ...(sessionId ? { session_id: sessionId } : {})
     }
   }
 }

@@ -15,8 +15,6 @@ import { runChecklistAudit, loadChecklistAuditJob, jobKey, auditPasses, OPEN_END
 import type { ChecklistAuditJob, ChecklistAuditResult } from '@remix/remix-ai-core';
 import { AUDIT_REPORT_AUDIENCES, auditMessageId } from '@remix/remix-ai-core/audit-taxonomy';
 import { isDependencyPath } from '@remix/remix-ai-core/slither';
-import axios from 'axios';
-import { endpointUrls } from "@remix-endpoints-helper"
 import { Registry } from '@remix-project/remix-lib'
 import { DeepAgentEventBridge, MCPServerManager, PermissionChecker, ModelManager, DeepAgentManager, ChatRequestBuffer, ApiKeySettingsHelper } from './remixAI'
 
@@ -1317,36 +1315,16 @@ export class RemixAIPlugin extends Plugin {
   }
 
   /**
-   * Generates a new Remix Web3 workspace based on the provided user prompt, optionally using Retrieval-Augmented Generation (RAG) context.
-   * - If `useRag` is `true`, the function fetches additional context from a RAG API and prepends it to the user prompt.
+   * Generates a new Remix Web3 workspace based on the provided user prompt. `_useRag` is ignored: the hosted RAG API is closed.
    */
-  async generate(prompt: string, params: IParams=AssistantParams, newThreadID:string="", useRag:boolean=false, statusCallback?: (status: string) => Promise<void>): Promise<any> {
+  async generate(prompt: string, params: IParams=AssistantParams, newThreadID:string="", _useRag:boolean=false, statusCallback?: (status: string) => Promise<void>): Promise<any> {
     params.stream_result = false // enforce no stream result
     params.threadId = newThreadID
     params.provider = this.selectedModel?.provider ?? 'openrouter'
     params.model = this.selectedModel?.id ?? ''
-    useRag = false
     trackMatomoEvent(this, { category: 'ai', action: 'remixAI', name: 'GenerateNewAIWorkspace', isClick: false })
-    let userPrompt = ''
+    const userPrompt = prompt
 
-    if (useRag) {
-      statusCallback?.(await this.getLocalizedMessage('remixApp.ai.status.fetchingRAGContext'))
-      try {
-        let ragContext = ""
-        const options = { headers: { 'Content-Type': 'application/json', } }
-        const response = await axios.post(endpointUrls.rag, { query: prompt, endpoint:"query" }, options)
-        if (response.data) {
-          ragContext = response.data.response
-          userPrompt = "Using the following context: ```\n\n" + JSON.stringify(ragContext) + "```\n\n" + userPrompt
-        } else {
-          remixAILogger.log('Invalid response from RAG context API:', response.data)
-        }
-      } catch (error) {
-        remixAILogger.log('RAG context error:', error)
-      }
-    } else {
-      userPrompt = prompt
-    }
     await statusCallback?.(await this.getLocalizedMessage('remixApp.ai.status.generatingNewWorkspace'))
     if (this.deepAgentInferencer) await this.deepAgentManager.awaitReady()
     const result = await this.workspaceGenerationInferencer().generate(userPrompt, params)
@@ -1362,37 +1340,19 @@ export class RemixAIPlugin extends Plugin {
 
   /**
    * Performs any user action on the entire curren workspace or updates the workspace based on a user prompt,
-   * optionally using Retrieval-Augmented Generation (RAG) for additional context.
+   * `_useRag` is ignored: the hosted RAG API is closed.
    *
    */
-  async generateWorkspace (userPrompt: string, params: IParams=AssistantParams, newThreadID:string="", useRag:boolean=false, statusCallback?: (status: string) => Promise<void>): Promise<any> {
+  async generateWorkspace (userPrompt: string, params: IParams=AssistantParams, newThreadID:string="", _useRag:boolean=false, statusCallback?: (status: string) => Promise<void>): Promise<any> {
     params.stream_result = false // enforce no stream result
     params.threadId = newThreadID
     if (!this.selectedModel) {
       throw new Error('[remixAIPlugin.generateWorkspace] No selectedModel — wait for /permissions to load before invoking the workspace agent.')
     }
     params.provider = this.selectedModel.provider
-    useRag = false
     trackMatomoEvent(this, { category: 'ai', action: 'remixAI', name: 'WorkspaceAgentEdit', isClick: false })
 
     await statusCallback?.(await this.getLocalizedMessage('remixApp.ai.status.performingWorkspaceRequest'))
-    if (useRag) {
-      await statusCallback?.(await this.getLocalizedMessage('remixApp.ai.status.fetchingRAGContext'))
-      try {
-        let ragContext = ""
-        const options = { headers: { 'Content-Type': 'application/json', } }
-        const response = await axios.post(endpointUrls.rag, { query: userPrompt, endpoint:"query" }, options)
-        if (response.data) {
-          ragContext = response.data.response
-          userPrompt = "Using the following context: ```\n\n" + ragContext + "```\n\n" + userPrompt
-        }
-        else {
-          remixAILogger.log('Invalid response from RAG context API:', response.data)
-        }
-      } catch (error) {
-        remixAILogger.log('RAG context error:', error)
-      }
-    }
     await statusCallback?.(await this.getLocalizedMessage('remixApp.ai.status.loadingWorkspaceContext'))
     const files = !this.workspaceAgent.ctxFiles ? await this.workspaceAgent.getCurrentWorkspaceFiles() : this.workspaceAgent.ctxFiles
     userPrompt = "Using the following workspace context: ```\n" + files + "```\n\n" + userPrompt

@@ -93,6 +93,8 @@ export class AssistantStatePlugin extends Plugin {
   // Single in-flight permissions fetch — auth events can fire in bursts.
   private permissionsRefreshing: Promise<void> | null = null
   private modelsLoaded = false
+  private parsedRows: any[] | null = null
+  private parsedModels: AIModel[] = []
   private instanceId: number = ++__assistantStateInstanceCounter
 
   constructor() {
@@ -190,7 +192,12 @@ export class AssistantStatePlugin extends Plugin {
    * (no login, no key). Local Ollama stays on offer: it costs Remix nothing.
    */
   async getAvailableModels(): Promise<AIModel[]> {
-    const models = parseOpenRouterModels(await loadOpenRouterModels())
+    const rows = await loadOpenRouterModels()
+    if (rows !== this.parsedRows) {
+      this.parsedRows = rows
+      this.parsedModels = parseOpenRouterModels(rows)
+    }
+    const models = this.parsedModels
     // The list can arrive after the panel first asked (OpenRouter was slow or down): tell it to ask again.
     if (models.length && !this.modelsLoaded) {
       this.modelsLoaded = true
