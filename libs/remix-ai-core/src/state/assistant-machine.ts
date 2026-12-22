@@ -23,16 +23,6 @@ import { Features } from '@remix-api'
 import { ANONYMOUS_FALLBACK_MODELS, parseAIModelsFromPermissions, curateOpenRouterBrandedModels, isOpenRouterRouted, type AIModel } from '../types/models'
 import { isInsufficientCreditsError } from './ai-error'
 
-// ─── Public types ───────────────────────────────────────────────────
-
-/** Single AI feature flag entry as it appears under PermissionsResponse.features. */
-export interface AIFeatureFlag {
-  feature_name: string
-  is_enabled: boolean
-  limit_value?: number | null
-  limit_unit?: string | null
-}
-
 /**
  * Normalized AI error envelope. Mirrors the upstream ERROR_CODES.md:
  *
@@ -181,11 +171,6 @@ export type AssistantEvent =
 //
 // Single source of truth — the agent file's table is the spec, this is
 // the implementation. New codes land in BOTH places.
-
-const PERMISSION_GATE_FOR_CODE: Record<string, GateReason> = {
-  EMAIL_NOT_VERIFIED: 'email-unverified',
-  // FEATURE_DENIED splits on details.feature — handled imperatively below.
-}
 
 const COOLDOWN_TERMINAL_CODES = new Set(['IP_BLOCKED', 'ABUSE_BLOCKED'])
 const COOLDOWN_RATE_LIMITED_CODES = new Set(['RATE_LIMITED', 'RATE_LIMITED_GLOBAL'])
@@ -615,30 +600,12 @@ export function selectFeatureEnabled(snap: AssistantSnapshot, key: string): bool
   return isFeatureEnabled(snap.permissions, key)
 }
 
-/** Map the snapshot to a plan-manager hand-off, or null if no action needed. */
-export function selectPlanManagerHandoff(snap: AssistantSnapshot): PlanManagerHandoff | null {
-  if (!snap.gateReason) return null
-  // RATE_LIMITED_GLOBAL never opens the plan manager — caller handles toast.
-  if (snap.gateReason === 'quota-exhausted' && snap.requiredFeature === null) return null
-  return {
-    reason: snap.gateReason,
-    requiredFeature: snap.requiredFeature ?? undefined
-  }
-}
-
 /** Seconds remaining on the current cooldown, or null if none. */
 export function selectCooldownRemaining(snap: AssistantSnapshot, now: number = Date.now()): number | null {
   if (snap.cooldown === 'blocked') return Number.POSITIVE_INFINITY
   if (snap.cooldown !== 'rate-limited') return null
   if (snap.cooldownExpiresAt === null) return null
   return Math.max(0, Math.ceil((snap.cooldownExpiresAt - now) / 1000))
-}
-
-/** When PROVIDER_DENIED arrives, this is the list the picker should switch to. */
-export function selectAllowedProvidersFromError(snap: AssistantSnapshot): string[] | null {
-  if (snap.lastError?.code !== 'PROVIDER_DENIED') return null
-  const d = (snap.lastError.details ?? {}) as Record<string, any>
-  return d.allowedProviders ?? d.allowed_providers ?? null
 }
 
 /**
@@ -695,17 +662,6 @@ export function selectDefaultModel(snap: AssistantSnapshot): AIModel | null {
     ?? models.find((m) => m.available)
     ?? models[0]
     ?? null
-}
-
-/**
- * Backend-driven model assignment for a named task (e.g. 'dapp_generator',
- * 'completion'). Source: `permissions.task_models[taskId]`. Returns null
- * when the task isn't advertised — callers MUST throw rather than guess.
- */
-export function selectModelForTask(snap: AssistantSnapshot, taskId: string): string | null {
-  const tm = (snap.permissions as any)?.task_models as Record<string, string> | undefined
-  if (!tm || typeof tm[taskId] !== 'string' || !tm[taskId]) return null
-  return tm[taskId]
 }
 
 /**

@@ -171,7 +171,6 @@ export class NudgePlugin extends Plugin {
   // AI code completion nudge inputs: the copilot toggle and why remixAI
   // refused the last completion (signed-out is read from the auth facts).
   private _copilotOn = true
-  private _completionStatus: string | null = null
   private _completionNudge: CompletionNudge | null = null
   private _completionEdits = 0
   private _typingPauseTimer: ReturnType<typeof setTimeout> | null = null
@@ -325,15 +324,6 @@ export class NudgePlugin extends Plugin {
     this.on('remixAI', 'modelChanged', (modelId: string) => {
       this.engine_.fire('ai:model_changed')
     })
-
-    // Inline completion refused / working again (see remixAI.withCompletionGate)
-    this.on('remixAI', 'completionStatusChanged', (status: string | null) => {
-      this._completionStatus = status || null
-      this._syncCompletionNudge()
-    })
-    this.call('remixAI' as any, 'getCompletionStatus')
-      .then((status: string | null) => { this._completionStatus = status || null; this._syncCompletionNudge() })
-      .catch(() => { /* remixAI not active yet — the event above catches up */ })
 
     // Switching AI copilot off is the user saying "no completions" — no nudging either.
     this.on('settings', 'copilotChoiceUpdated', (isOn: boolean) => {
@@ -1484,12 +1474,8 @@ export class NudgePlugin extends Plugin {
     // comes from the auth facts rather than from a refused request.
     if (this.engine_.has('user:not_logged_in')) return this.engine_.has('config:login_enabled') ? 'signin' : null
     if (!this.engine_.has('user:logged_in')) return null
-    switch (this._completionStatus) {
-    case 'insufficient-credits': return 'credits'
-    case 'email-unverified': return 'verify-email'
-    case 'feature-required': return 'upgrade'
-    default: return null
-    }
+    // Credits / email / plan refusals no longer exist: Remix does not serve completions.
+    return null
   }
 
   /** Recompute the completion nudge from its inputs and publish changes. */

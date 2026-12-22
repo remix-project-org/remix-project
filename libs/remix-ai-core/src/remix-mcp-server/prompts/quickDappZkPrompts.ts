@@ -128,12 +128,3 @@ export const buildCreateZkDappPrompt = (args: {
     'Start by asking STEP 1 only, then STOP.'
   ].join('\n')
 }
-
-/**
- * Build a quick description for the ZK DApp prompt for simpler use cases.
- */
-export const buildZkDappDescription = (zkContext: QuickDappZkPromptContext): string => {
-  return `ZK DApp for ${zkContext.circuitName} circuit with ${zkContext.signalInputs.length} signal input(s): ${zkContext.signalInputs.join(', ')}. ` +
-    `Uses ${zkContext.provingScheme} proving scheme with ${zkContext.primeValue} prime field. ` +
-    `Includes in-browser proof generation using snarkjs and zkVerify verification.`
-}

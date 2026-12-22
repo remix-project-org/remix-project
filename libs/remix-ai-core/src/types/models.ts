@@ -41,6 +41,8 @@ export interface AIModel {
   requireAPIKey?: boolean
   /** OpenRouter lists no cost for this model, so a key with no credit can still use it. */
   free?: boolean
+  /** Input and output both cost under $1 per million tokens (computed from OpenRouter's pricing). */
+  cheap?: boolean
   /** Backend ordering hint. */
   sortOrder: number
   /** Max output tokens this model accepts. Backend `max_output_tokens`. */
@@ -65,9 +67,6 @@ export interface AIModel {
     systemPrompt?: string
   }
 }
-
-/** Backwards-compat alias — old code reads `model.name`. */
-export type AIModelLegacy = AIModel & { name: string }
 
 /** Always-on local entry — appended to every model list. */
 export const OLLAMA_MODEL: AIModel = {
@@ -273,6 +272,9 @@ export function parseOpenRouterModels(rows: any): AIModel[] {
       const inputs: string[] = Array.isArray(m.architecture?.input_modalities) ? m.architecture.input_modalities : []
       const isZero = (v: unknown) => v != null && v !== '' && Number(v) === 0
       const free = isZero(m.pricing?.prompt) && isZero(m.pricing?.completion)
+      // OpenRouter prices are USD per token; "cheap" is under $1 per million tokens, input and output (`-1` marks routers with no fixed price).
+      const underOneDollarPerMillion = (v: unknown) => v != null && v !== '' && Number(v) >= 0 && Number(v) * 1e6 < 1
+      const cheap = underOneDollarPerMillion(m.pricing?.prompt) && underOneDollarPerMillion(m.pricing?.completion)
       return {
         id: m.id,
         provider: 'openrouter',
@@ -286,6 +288,7 @@ export function parseOpenRouterModels(rows: any): AIModel[] {
         requiredFeature: null,
         available: true,
         free,
+        cheap,
         sortOrder: 0,
         contextWindow: positiveNumber(m.top_provider?.context_length ?? m.context_length),
         maxOutputTokens: positiveNumber(m.top_provider?.max_completion_tokens),
@@ -357,8 +360,9 @@ export function modelVendor(model: Pick<AIModel, 'id' | 'provider' | 'routeProvi
   return DISPLAY_VENDORS.has(vendor) ? (vendor as ModelSection) : 'openrouter'
 }
 
-export function isCheapModel(model: Pick<AIModel, 'requiredFeature' | 'requiredFeatures'> | undefined): boolean {
+export function isCheapModel(model: Pick<AIModel, 'requiredFeature' | 'requiredFeatures' | 'cheap'> | undefined): boolean {
   if (!model) return false
+  if (model.cheap) return true
   if (model.requiredFeature === Features.AI_CHEAP_MODELS) return true
   return Array.isArray(model.requiredFeatures) && model.requiredFeatures.includes(Features.AI_CHEAP_MODELS)
 }

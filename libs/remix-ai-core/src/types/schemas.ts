@@ -29,7 +29,6 @@ export const GeneratedFileSchema = z.object({
   fileName: z.string().describe('Workspace-relative file path, e.g. "contracts/MyToken.sol".'),
   content: z.string().describe('Full file content. Valid code only, no markdown fences.')
 })
-export type GeneratedFile = z.infer<typeof GeneratedFileSchema>
 
 /** A full generated project (new-workspace generation). */
 export const GeneratedProjectSchema = z.object({
@@ -37,7 +36,6 @@ export const GeneratedProjectSchema = z.object({
   files: z.array(GeneratedFileSchema).describe('All files in the project. Keep the count minimal.'),
   threadID: z.string().optional().describe('Conversation/thread id, if continuing a prior generation.')
 })
-export type GeneratedProject = z.infer<typeof GeneratedProjectSchema>
 
 /** A set of workspace edits (existing-workspace modification). */
 export const WorkspaceEditSchema = z.object({

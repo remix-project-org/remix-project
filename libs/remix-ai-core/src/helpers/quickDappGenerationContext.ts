@@ -47,7 +47,3 @@ export function getActiveQuickDappGenerationContext(): QuickDappGenerationContex
 export function clearQuickDappGenerationContext(workspaceName: string) {
   activeContexts.delete(workspaceName)
 }
-
-export function clearAllQuickDappGenerationContexts() {
-  activeContexts.clear()
-}
