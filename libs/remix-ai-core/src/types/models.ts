@@ -258,10 +258,10 @@ export function parseAIModelsFromPermissions(permissions: any): AIModel[] | null
 /**
  * Builds the catalogue straight from OpenRouter's public `/api/v1/models` rows.
  * Capabilities come from the row itself: `supported_parameters` for tools and
- * reasoning, `architecture.input_modalities` for images. Free models first,
- * the first free tool-capable one is the default.
+ * reasoning, `architecture.input_modalities` for images. Free models first, in random
+ * order; the first free tool-capable one is the default.
  */
-export function parseOpenRouterModels(rows: any): AIModel[] {
+export function parseOpenRouterModels(rows: any, random: () => number = Math.random): AIModel[] {
   if (!Array.isArray(rows)) return []
   const models = rows
     .filter((m: any) => typeof m?.id === 'string' && m.id && !isNonChatVariantId(m.id))
@@ -296,7 +296,13 @@ export function parseOpenRouterModels(rows: any): AIModel[] {
       }
     })
     .sort((a, b) => Number(!!b.free) - Number(!!a.free))
-    .map((m, i) => ({ ...m, sortOrder: i }))
+  // Free models are quota and rate limited per model: shuffle them so users, and the default pick, spread out.
+  const freeCount = models.filter(m => m.free).length
+  for (let i = freeCount - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1))
+    ;[models[i], models[j]] = [models[j], models[i]]
+  }
+  models.forEach((m, i) => { m.sortOrder = i })
   const def = models.find((m) => m.free && m.capabilities.includes('tools'))
   if (def) def.isDefault = true
   return models
