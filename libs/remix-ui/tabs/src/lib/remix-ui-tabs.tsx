@@ -1,5 +1,5 @@
 import { fileDecoration, FileDecorationIcons } from '@remix-ui/file-decorators'
-import { CustomTooltip, isQuickDappRemixVMIdentifier, normalizeQuickDappEnvironment } from '@remix-ui/helper'
+import { CustomTooltip, isQuickDappRemixVMIdentifier, normalizeQuickDappEnvironment, scrollIntoContainer } from '@remix-ui/helper'
 import { Plugin } from '@remixproject/engine'
 
 import React, { useState, useRef, useEffect, useReducer, useContext, useCallback } from 'react' // eslint-disable-line
@@ -153,9 +153,11 @@ export const TabsUI = (props: TabsUIProps) => {
 
   useEffect(() => {
     if (props.tabs[tabsState.selectedIndex] && props.tabs[tabsState.selectedIndex].show) {
-      tabsRef.current[tabsState.selectedIndex].scrollIntoView({
+      // scroll only the tab strip; scrollIntoView would also scroll the host page when embedded in an iframe
+      scrollIntoContainer(tabsRef.current[tabsState.selectedIndex], {
         behavior: 'smooth',
-        block: 'center'
+        block: 'nearest',
+        inline: 'nearest'
       })
     }
   }, [tabsState.selectedIndex])

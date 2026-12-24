@@ -422,7 +422,7 @@ export default class DGitProvider extends Plugin<any, CustomRemixApi> {
         ...await this.addIsomorphicGitConfigFS()
       }
       this.call('terminal', 'logHtml', `Cloning ${input.url}... please wait...`)
-      const result = await git.clone(cmd)
+      const result = await isoGit.cloneRepository(cmd)
       if (!input.workspaceExists) {
         setTimeout(async () => {
           await this.call('fileManager', 'refresh')
