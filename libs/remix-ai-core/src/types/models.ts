@@ -255,6 +255,9 @@ export function parseAIModelsFromPermissions(permissions: any): AIModel[] | null
   return parsed
 }
 
+/** OpenRouter's own router over its free models: one entry that spreads load across all of them. */
+export const FREE_ROUTER_MODEL_ID = 'openrouter/free'
+
 /**
  * Builds the catalogue straight from OpenRouter's public `/api/v1/models` rows.
  * Capabilities come from the row itself: `supported_parameters` for tools and
@@ -297,11 +300,15 @@ export function parseOpenRouterModels(rows: any, random: () => number = Math.ran
     })
     .sort((a, b) => Number(!!b.free) - Number(!!a.free))
   // Free models are quota and rate limited per model: shuffle them so users, and the default pick, spread out.
+  // The free router stays first and is the default: it does the spreading itself.
+  const routerAt = models.findIndex(m => m.id === FREE_ROUTER_MODEL_ID && m.free)
+  const router = routerAt >= 0 ? models.splice(routerAt, 1) : []
   const freeCount = models.filter(m => m.free).length
   for (let i = freeCount - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1))
     ;[models[i], models[j]] = [models[j], models[i]]
   }
+  models.unshift(...router)
   models.forEach((m, i) => { m.sortOrder = i })
   const def = models.find((m) => m.free && m.capabilities.includes('tools'))
   if (def) def.isDefault = true

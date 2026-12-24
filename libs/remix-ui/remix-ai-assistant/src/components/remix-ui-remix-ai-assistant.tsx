@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 //@ts-ignore
 import '../css/remix-ai-assistant.css'
 
-import { ChatCommandParser, GenerationParams, ChatHistory, HandleStreamResponse, AIModel, ANONYMOUS_FALLBACK_MODELS, remixAILogger, modelKey, parseModelKey, findModel, applyByokKeyPolicy, BYOK_API_KEY_SETTINGS, modelTransportProvider, onApiKeysChange, onDeepAgentApiKeysChanged, testApiKey, OPENROUTER_API_KEY_SETTING, isAutoModelId, isCheapModel, modelSupportsVision, describeCaptureError, HARNESS_ACTION_PREFIX, type ChatAttachment, type ModelTransport } from '@remix/remix-ai-core'
+import { ChatCommandParser, GenerationParams, ChatHistory, HandleStreamResponse, AIModel, FREE_ROUTER_MODEL_ID, ANONYMOUS_FALLBACK_MODELS, remixAILogger, modelKey, parseModelKey, findModel, applyByokKeyPolicy, BYOK_API_KEY_SETTINGS, modelTransportProvider, onApiKeysChange, onDeepAgentApiKeysChanged, testApiKey, OPENROUTER_API_KEY_SETTING, isAutoModelId, isCheapModel, modelSupportsVision, describeCaptureError, HARNESS_ACTION_PREFIX, type ChatAttachment, type ModelTransport } from '@remix/remix-ai-core'
 import { ToolApprovalRequest, ApiKeyErrorEvent, SCREEN_CAPTURE_SETTING, type ApprovalScope, AIFileChange, AIFileChangeRecord, type ToolStep } from '@remix/remix-ai-core'
 import { ScreenCaptureConsentCard } from './ScreenCaptureConsentCard'
 import { isFrontierModelId, isHighCostModelId, isSubstituteModel } from '@remix/remix-ai-core/model-tiers'
@@ -1162,7 +1162,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
     const handleModelUsed = (data: { model: string; threadId?: string }) => {
       if (isStoppedRef.current) return
       const selected = selectedModelRef.current
-      if (!isAutoModelId(selected?.id)) {
+      if (!isAutoModelId(selected?.id) && selected?.id !== FREE_ROUTER_MODEL_ID) {
         // A concrete pick that OpenRouter served with a fallback model. The
         // user is billed for the model that answered, so they must see it.
         const served = data?.model
@@ -3565,7 +3565,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
               <div
                 className="rai-run-model"
                 data-id="remix-ai-run-model"
-                title={isAutoModelId(selectedModel?.id) ? `Auto selected ${runModel} for this answer` : `${selectedModel?.displayName} was unavailable — ${runModel} answered instead`}
+                title={isAutoModelId(selectedModel?.id) || selectedModel?.id === FREE_ROUTER_MODEL_ID ? `Auto selected ${runModel} for this answer` : `${selectedModel?.displayName} was unavailable — ${runModel} answered instead`}
               >
                 <img
                   src={themeTracker?.name.toLowerCase() === 'dark' ? assistantAvatar : assitantAvatarLight}
