@@ -13,7 +13,6 @@ import {
   parseOpenRouterModels,
   OLLAMA_MODEL,
   OPENROUTER_API_KEY_SETTING,
-  selectTaskParam,
   remixAILogger,
   type AssistantSnapshot,
   type AIError,
@@ -41,7 +40,7 @@ import {
  *   - subscribe(cb) → unsubscribe                (re-render on changes)
  *   - canAskAI() → boolean                       (cheap pre-check)
  *   - requireReady({ feature? }) → boolean       (gate + auto-open planManager)
- *   - getAllowedModels() → AIModel[]             (drive model picker)
+ *   - getAvailableModels() → AIModel[]           (drive model picker)
  *   - reportRequestStarted() / reportRequestSucceeded()
  *   - reportError(error)                         (parsed AIError envelope)
  */
@@ -55,11 +54,9 @@ const profile = {
     'canAskAI',
     'requireReady',
     'hasOpenRouterKey',
-    'getAllowedModels',
     'getAvailableModels',
     'getDefaultModel',
     'getModelForTask',
-    'getTaskParam',
     'hasFeature',
     'getCooldownRemaining',
     'getCooldownDisplay',
@@ -182,11 +179,6 @@ export class AssistantStatePlugin extends Plugin {
     return selectCanAskAI(this.cachedSnapshot)
   }
 
-  /** @deprecated use getAvailableModels(). Kept for legacy callers. */
-  async getAllowedModels(): Promise<AIModel[]> {
-    return (await this.getAvailableModels()).filter((m) => m.available)
-  }
-
   /**
    * The picker catalogue, read straight from OpenRouter's public models list
    * (no login, no key). Local Ollama stays on offer: it costs Remix nothing.
@@ -214,15 +206,6 @@ export class AssistantStatePlugin extends Plugin {
   /** The backend's per-task assignments are gone; callers keep the user's selected model. */
   getModelForTask(_taskId: string): string | null {
     return null
-  }
-
-  /**
-   * Backend-driven param value for a named task (e.g. max_tokens). Returns
-   * null when the value isn't advertised; callers may apply a documented
-   * default ONLY at the call site, not via shared constants.
-   */
-  getTaskParam(taskId: string, key: string): number | string | boolean | null {
-    return selectTaskParam(this.cachedSnapshot, taskId, key)
   }
 
   /**

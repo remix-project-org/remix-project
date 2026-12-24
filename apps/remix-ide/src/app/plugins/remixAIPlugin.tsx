@@ -27,7 +27,7 @@ const profile = {
     "initialize", 'chatPipe', 'ProcessChatRequestBuffer', 'isChatRequestPending',
     'resetChatRequestBuffer', 'setAssistantThrId',
     'getAssistantThrId', 'getAssistantProvider', 'setAssistantProvider', 'setModel', 'setOllamaModel',
-    'getSelectedModel', 'getModelAccess', 'getOllamaModels',
+    'getSelectedModel', 'getOllamaModels',
     'addMCPServer', 'removeMCPServer', 'getMCPConnectionStatus', 'getMCPResources', 'getMCPTools', 'executeMCPTool',
     'enableMCPEnhancement', 'disableMCPEnhancement', 'isMCPEnabled', 'getIMCPServers',
     'enableDeepAgent', 'disableDeepAgent', 'isDeepAgentEnabled',
@@ -1501,14 +1501,6 @@ export class RemixAIPlugin extends Plugin {
 
   async setOllamaModel(ollamaModelName: string) {
     return this.modelManager.setOllamaModel(ollamaModelName)
-  }
-
-  async getModelAccess(): Promise<string[]> {
-    const models = await this.permissionChecker.getModelAccess()
-    if (models.length > 0) return models
-    // No literal fallback. Empty list is a valid signal: the picker will
-    // show locked rows and clicking opens the planManager.
-    return []
   }
 
   async getOllamaModels(): Promise<{ name: string; supported: boolean }[]> {

@@ -816,7 +816,9 @@ export function selectChatNotice(snap: AssistantSnapshot): ChatNotice | null {
   if (GATE_OWNED_CODES.has(err.code) && snap.gateReason) return null
   if (err.code === 'FEATURE_DENIED' && snap.gateReason === 'feature-required') return null
 
-  switch (isInsufficientCreditsError(err) ? 'INSUFFICIENT_CREDITS' : err.code) {
+  // OpenRouter's own 429 carries a numeric code, so it arrives without one of ours.
+  const openRouterRateLimited = err.status === 429 && !COOLDOWN_RATE_LIMITED_CODES.has(err.code)
+  switch (isInsufficientCreditsError(err) ? 'INSUFFICIENT_CREDITS' : openRouterRateLimited ? 'OPENROUTER_RATE_LIMITED' : err.code) {
   case 'PROVIDER_DENIED': {
     const d = (err.details ?? {}) as Record<string, any>
     const allowed: string[] = d.allowedProviders ?? d.allowed_providers ?? []
@@ -930,19 +932,17 @@ export function selectChatNotice(snap: AssistantSnapshot): ChatNotice | null {
     return {
       severity: 'info',
       code: '',
-      title: 'Insufficient AI credits',
-      message: 'You do not have enough AI credits to perform this action. Please check your billing details or add more AI credits.',
-      actionable: false,
-      actions: [
-        {
-          id: 'topup-credits',
-          label: 'Top up AI credits',
-          style: 'primary',
-          plugin: 'planManager',
-          method: 'open',
-          args: [{ reason: 'quota-exhausted', initialSection: 'topup' }]
-        }
-      ]
+      title: 'Out of OpenRouter credits',
+      message: 'Your OpenRouter account has no credits left for this model. Add credits at openrouter.ai/credits, or pick a model badged Free.',
+      actionable: false
+    }
+  case 'OPENROUTER_RATE_LIMITED':
+    return {
+      severity: 'warning',
+      code: err.code,
+      title: 'OpenRouter rate limit reached',
+      message: `${err.message ? `${err.message} ` : ''}Free models allow about 20 requests a minute and 50 a day (1000 a day once you have bought 10 credits). Wait a moment, pick another model, or add credits at openrouter.ai/credits.`,
+      actionable: true
     }
   default:
     // Unknown code — surface verbatim so devtools/Sentry / users see it.
