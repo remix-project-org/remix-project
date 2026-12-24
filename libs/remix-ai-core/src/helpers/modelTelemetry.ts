@@ -14,8 +14,7 @@ import { logFinding, recordCall } from './driftMonitor'
  * internal method, and only ever logged — it could not report latency or
  * token usage, so there was no way to compare two models.
  *
- * A callback handler gets the same information through a supported hook, and
- * composes with the Langfuse handler instead of fighting it.
+ * A callback handler gets the same information through a supported hook.
  *
  * Verbose per-message dumping stays behind `localStorage.AI_DEBUG = 'true'`;
  * the latency / token / error summary is always collected.
@@ -34,10 +33,6 @@ const stats = new Map<string, ModelCallStats>()
 
 export function getModelCallStats(): ModelCallStats[] {
   return Array.from(stats.values())
-}
-
-export function resetModelCallStats(): void {
-  stats.clear()
 }
 
 function bump(label: string, patch: Partial<Omit<ModelCallStats, 'label'>>): void {

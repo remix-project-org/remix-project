@@ -45,11 +45,6 @@ export function sendableAttachments(attachments?: ChatAttachment[]): ChatAttachm
   })
 }
 
-/** True when the turn carries something only a vision-capable model can read. */
-export function hasVisualAttachment(attachments?: ChatAttachment[]): boolean {
-  return sendableAttachments(attachments).some((a) => a.kind === 'image' || a.kind === 'document')
-}
-
 /** A text file rendered as a fenced block the model reads as file content. */
 function textAttachmentBlock(attachment: ChatAttachment): TextContentBlock {
   const note = attachment.truncated ? ' (truncated)' : ''

@@ -103,11 +103,3 @@ export const buildCreateNoirZkDappPrompt = (args: {
     'Start by asking STEP 1 only, then STOP.'
   ].join('\n')
 }
-
-/**
- * Build a quick description for the Noir ZK DApp prompt for simpler use cases.
- */
-export const buildNoirZkDappDescription = (noirContext: QuickDappNoirPromptContext): string => {
-  return `ZK DApp for ${noirContext.circuitName} Noir circuit. ` +
-    `Generates a fresh proof per user input via the Noir backend and verifies it on-chain against a deployed verifier contract.`
-}

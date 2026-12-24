@@ -32,7 +32,7 @@ export const OpenRouterKeyCard: React.FC<OpenRouterKeyCardProps> = ({ onSave, on
       <div className="small mt-1">
         Remix AI runs on your own OpenRouter account.{' '}
         <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" data-id="ai-openrouter-key-link">Create a key</a>
-        {' '}in a minute. OpenRouter also offers free models, so you don&apos;t have to pay anything: look for the <span className="badge bg-success">Free</span> badge in the model picker. Your key stays in this browser, so set a spend limit on it at OpenRouter. Inline code completion works with a local Ollama model only.
+        {' '}in a minute. OpenRouter also offers free models, so you don&apos;t have to pay anything: look for the <span className="badge bg-success">Free</span> badge in the model picker (free models allow about 50 requests a day until you buy 10 credits). Your key stays in this browser, so set a spend limit on it at OpenRouter. Inline code completion works with a local Ollama model only.
       </div>
       <form className="d-flex gap-2 mt-2" onSubmit={(e) => { e.preventDefault(); void save() }}>
         <input

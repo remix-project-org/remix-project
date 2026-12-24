@@ -43,17 +43,6 @@ export function parseAIErrorEnvelope(body: unknown, httpStatus: number): AIError
   }
 }
 
-/**
- * Parse a single SSE frame body. Returns null if the frame isn't an error
- * (so the caller can keep streaming) or an AIError if it is.
- */
-export function parseAISSEErrorFrame(frameJson: unknown): AIError | null {
-  if (!frameJson || typeof frameJson !== 'object') return null
-  const f = frameJson as { type?: string; error?: unknown }
-  if (f.type !== 'error' || !f.error || typeof f.error !== 'object') return null
-  return normalize(f.error as Partial<AIError>, 500)
-}
-
 function normalize(raw: Partial<AIError>, fallbackStatus: number): AIError {
   return {
     code: typeof raw.code === 'string' && raw.code.length > 0 ? raw.code : FALLBACK_CODE,

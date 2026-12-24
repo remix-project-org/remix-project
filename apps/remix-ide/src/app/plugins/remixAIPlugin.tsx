@@ -27,7 +27,7 @@ const profile = {
     "initialize", 'chatPipe', 'ProcessChatRequestBuffer', 'isChatRequestPending',
     'resetChatRequestBuffer', 'setAssistantThrId',
     'getAssistantThrId', 'getAssistantProvider', 'setAssistantProvider', 'setModel', 'setOllamaModel',
-    'getSelectedModel', 'getModelAccess', 'getOllamaModels',
+    'getSelectedModel', 'getOllamaModels',
     'addMCPServer', 'removeMCPServer', 'getMCPConnectionStatus', 'getMCPResources', 'getMCPTools', 'executeMCPTool',
     'enableMCPEnhancement', 'disableMCPEnhancement', 'isMCPEnabled', 'getIMCPServers',
     'enableDeepAgent', 'disableDeepAgent', 'isDeepAgentEnabled',
@@ -36,13 +36,13 @@ const profile = {
     'clearCaches', 'cancelRequest',
     'getAllowedModels', 'setModelAccess',
     'isUsingOwnApiKey', 'getApiKeyStatus', 'fallbackToProxy',
-    'getRouteStatus', 'audit_category_match', 'run_checklist_audit', 'start_checklist_audit', 'checklistAuditAction', 'getCompletionStatus'
+    'getRouteStatus', 'audit_category_match', 'run_checklist_audit', 'start_checklist_audit', 'checklistAuditAction'
   ],
   events: [
     'modelChanged',
     'chatMessageSent', 'chatPipeRequested',
     'codeExplainRequested', 'errorExplainRequested', 'vulnerabilityCheckRequested',
-    'codeCompletionUsed', 'completionStatusChanged', 'workspaceGenerated',
+    'codeCompletionUsed', 'workspaceGenerated',
     'mcpEnabled', 'mcpDisabled', 'mcpServersLoaded',
     'apiKeyModeChanged', 'onApiKeyError',
     'routeStatusChanged',
@@ -65,9 +65,6 @@ const profile = {
   version: packageJson.version,
   maintainedBy: 'Remix'
 }
-
-/** Why inline completion is not running right now; null means it is. */
-export type CompletionBlockReason = 'auth-required' | 'insufficient-credits' | 'email-unverified' | 'feature-required'
 
 // add Plugin<any, CustomRemixApi>
 export class RemixAIPlugin extends Plugin {
@@ -715,19 +712,7 @@ export class RemixAIPlugin extends Plugin {
       : aiErrorFromException(e)
   }
 
-  /** Inline completion is never blocked for a fixable reason any more: it is either off or local. */
-  getCompletionStatus(): CompletionBlockReason | null {
-    return null
-  }
-
-  /**
-   * Gate for inline completion. Unlike withAssistantGate it runs on
-   * keystrokes, so it never opens the plan manager and never raises a chat
-   * notice. Refusals the user can fix (signed out, out of credits, unverified
-   * email, plan) are published as `completionStatusChanged` for the nudge
-   * plugin to surface, and repeats are answered locally (null) instead of
-   * re-hitting /ai/completion on every keystroke.
-   */
+  /** Inline completion runs only on a local (Ollama) model; it runs on keystrokes, so it never raises a notice. */
   private async withCompletionGate<T>(run: () => Promise<T>): Promise<T | null> {
     // Local models: no account, credits or plan involved.
     if (this.remoteInferencer instanceof OllamaInferencer) return run()
@@ -1516,14 +1501,6 @@ export class RemixAIPlugin extends Plugin {
 
   async setOllamaModel(ollamaModelName: string) {
     return this.modelManager.setOllamaModel(ollamaModelName)
-  }
-
-  async getModelAccess(): Promise<string[]> {
-    const models = await this.permissionChecker.getModelAccess()
-    if (models.length > 0) return models
-    // No literal fallback. Empty list is a valid signal: the picker will
-    // show locked rows and clicking opens the planManager.
-    return []
   }
 
   async getOllamaModels(): Promise<{ name: string; supported: boolean }[]> {
