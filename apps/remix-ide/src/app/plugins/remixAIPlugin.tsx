@@ -15,8 +15,6 @@ import { runChecklistAudit, loadChecklistAuditJob, jobKey, auditPasses, OPEN_END
 import type { ChecklistAuditJob, ChecklistAuditResult } from '@remix/remix-ai-core';
 import { AUDIT_REPORT_AUDIENCES, auditMessageId } from '@remix/remix-ai-core/audit-taxonomy';
 import { isDependencyPath } from '@remix/remix-ai-core/slither';
-import axios from 'axios';
-import { endpointUrls } from "@remix-endpoints-helper"
 import { Registry } from '@remix-project/remix-lib'
 import { DeepAgentEventBridge, MCPServerManager, PermissionChecker, ModelManager, DeepAgentManager, ChatRequestBuffer, ApiKeySettingsHelper } from './remixAI'
 
@@ -29,7 +27,7 @@ const profile = {
     "initialize", 'chatPipe', 'ProcessChatRequestBuffer', 'isChatRequestPending',
     'resetChatRequestBuffer', 'setAssistantThrId',
     'getAssistantThrId', 'getAssistantProvider', 'setAssistantProvider', 'setModel', 'setOllamaModel',
-    'getSelectedModel', 'getModelAccess', 'getOllamaModels',
+    'getSelectedModel', 'getOllamaModels',
     'addMCPServer', 'removeMCPServer', 'getMCPConnectionStatus', 'getMCPResources', 'getMCPTools', 'executeMCPTool',
     'enableMCPEnhancement', 'disableMCPEnhancement', 'isMCPEnabled', 'getIMCPServers',
     'enableDeepAgent', 'disableDeepAgent', 'isDeepAgentEnabled',
@@ -38,13 +36,13 @@ const profile = {
     'clearCaches', 'cancelRequest',
     'getAllowedModels', 'setModelAccess',
     'isUsingOwnApiKey', 'getApiKeyStatus', 'fallbackToProxy',
-    'getRouteStatus', 'audit_category_match', 'run_checklist_audit', 'start_checklist_audit', 'checklistAuditAction', 'getCompletionStatus'
+    'getRouteStatus', 'audit_category_match', 'run_checklist_audit', 'start_checklist_audit', 'checklistAuditAction'
   ],
   events: [
     'modelChanged',
     'chatMessageSent', 'chatPipeRequested',
     'codeExplainRequested', 'errorExplainRequested', 'vulnerabilityCheckRequested',
-    'codeCompletionUsed', 'completionStatusChanged', 'workspaceGenerated',
+    'codeCompletionUsed', 'workspaceGenerated',
     'mcpEnabled', 'mcpDisabled', 'mcpServersLoaded',
     'apiKeyModeChanged', 'onApiKeyError',
     'routeStatusChanged',
@@ -67,12 +65,6 @@ const profile = {
   version: packageJson.version,
   maintainedBy: 'Remix'
 }
-
-/** Why inline completion is not running right now; null means it is. */
-export type CompletionBlockReason = 'auth-required' | 'insufficient-credits' | 'email-unverified' | 'feature-required'
-
-/** After a credits/plan refusal, stop hitting /ai/completion on every keystroke and only probe again after this. */
-const COMPLETION_BLOCK_RETRY_MS = 5 * 60_000
 
 // add Plugin<any, CustomRemixApi>
 export class RemixAIPlugin extends Plugin {
@@ -116,8 +108,6 @@ export class RemixAIPlugin extends Plugin {
   }
   deepAgentEnabled: boolean = false
   private pendingDeepAgentThreadId: string | null = null
-  private completionBlock: CompletionBlockReason | null = null
-  private completionBlockedUntil = 0
 
   // Extracted helper modules
   private eventBridge: DeepAgentEventBridge
@@ -431,18 +421,16 @@ export class RemixAIPlugin extends Plugin {
       }
     }
 
-    await applyDefaultFromState()
+    void applyDefaultFromState()
+    // OpenRouter's list can fail at start-up and signed-out users get no stateChanged: keep trying for a while.
+    let defaultTries = 0
+    const defaultRetry = setInterval(() => {
+      if (this.selectedModelId || ++defaultTries > 10) return clearInterval(defaultRetry)
+      void applyDefaultFromState()
+    }, 15_000)
     this.on('assistantState' as any, 'stateChanged', (snap: any) => {
       void applyDefaultFromState()
       void syncMcpServersFromReadyPermissions(snap)
-      if (this.completionBlock === 'email-unverified' && snap?.gateReason !== 'email-unverified') this.setCompletionBlock(null)
-    })
-
-    // A top-up (or monthly refill) lifts the completion credit block right away
-    // instead of waiting for the retry window.
-    this.on('auth' as any, 'creditsUpdated', (credits: any) => {
-      const balance = typeof credits?.balance === 'number' ? credits.balance : 0
-      if (this.completionBlock === 'insufficient-credits' && balance > 0) this.setCompletionBlock(null)
     })
 
     // Listen for tool-approval responses forwarded by the assistant UI as engine events.
@@ -512,8 +500,6 @@ export class RemixAIPlugin extends Plugin {
 
     // Listen to auth state changes to refresh MCP servers based on user permissions
     this.on('auth', 'authStateChanged', async (authState: any) => {
-      // New account / new entitlements — re-evaluate completion from scratch.
-      this.setCompletionBlock(null)
       await this.refreshMCPServersOnAuthChange(authState);
     });
 
@@ -680,9 +666,10 @@ export class RemixAIPlugin extends Plugin {
 
   private async withAssistantGate<T>(feature: string | undefined, run: () => Promise<T>): Promise<T | null> {
     try {
+      const local = this.remoteInferencer instanceof OllamaInferencer
       const ready = feature
-        ? await this.call('assistantState' as any, 'requireReady', { feature })
-        : await this.call('assistantState' as any, 'requireReady')
+        ? await this.call('assistantState' as any, 'requireReady', { feature, local })
+        : await this.call('assistantState' as any, 'requireReady', { local })
       if (!ready) return null
     } catch { /* assistantState not active — fall through */ }
     try { await this.call('assistantState' as any, 'reportRequestStarted') } catch { /* noop */ }
@@ -693,7 +680,6 @@ export class RemixAIPlugin extends Plugin {
     } catch (e: any) {
       const aiError = this.toAIError(e)
       try { await this.call('assistantState' as any, 'reportError', aiError) } catch { /* noop */ }
-      void this.openTopUpOnCreditError(aiError)
       // Stamp the parsed envelope on the thrown error so the UI catch
       // block (and any other consumer) doesn't need to re-parse the raw
       // response. Critical for inferencer paths that throw plain Errors
@@ -726,64 +712,12 @@ export class RemixAIPlugin extends Plugin {
       : aiErrorFromException(e)
   }
 
-  /** Why inline completion is currently refused (null = available). */
-  getCompletionStatus(): CompletionBlockReason | null {
-    return this.completionBlock
-  }
-
-  private setCompletionBlock(reason: CompletionBlockReason | null): void {
-    this.completionBlockedUntil = reason ? Date.now() + COMPLETION_BLOCK_RETRY_MS : 0
-    if (this.completionBlock === reason) return
-    this.completionBlock = reason
-    this.emit('completionStatusChanged', reason)
-  }
-
-  /**
-   * Gate for inline completion. Unlike withAssistantGate it runs on
-   * keystrokes, so it never opens the plan manager and never raises a chat
-   * notice. Refusals the user can fix (signed out, out of credits, unverified
-   * email, plan) are published as `completionStatusChanged` for the nudge
-   * plugin to surface, and repeats are answered locally (null) instead of
-   * re-hitting /ai/completion on every keystroke.
-   */
+  /** Inline completion runs only on a local (Ollama) model; it runs on keystrokes, so it never raises a notice. */
   private async withCompletionGate<T>(run: () => Promise<T>): Promise<T | null> {
     // Local models: no account, credits or plan involved.
     if (this.remoteInferencer instanceof OllamaInferencer) return run()
-    if (this.completionBlock && this.completionBlock !== 'auth-required' && Date.now() < this.completionBlockedUntil) return null
-    let snap: any = null
-    try { snap = await this.call('assistantState' as any, 'getSnapshot') } catch { /* assistantState not active */ }
-    if (snap && !snap.isAuthenticated) {
-      this.setCompletionBlock('auth-required')
-      return null
-    }
-    if (snap?.gateReason === 'email-unverified') {
-      this.setCompletionBlock('email-unverified')
-      return null
-    }
-    try { await this.call('assistantState' as any, 'reportRequestStarted') } catch { /* noop */ }
-    try {
-      const result = await run()
-      try { await this.call('assistantState' as any, 'reportRequestSucceeded') } catch { /* noop */ }
-      this.setCompletionBlock(null)
-      return result
-    } catch (e: any) {
-      const aiError = this.toAIError(e)
-      const reason: CompletionBlockReason | null = isInsufficientCreditsError(aiError)
-        ? 'insufficient-credits'
-        : aiError.code === 'FEATURE_DENIED'
-          ? 'feature-required'
-          : aiError.code === 'EMAIL_NOT_VERIFIED' ? 'email-unverified' : null
-      if (reason) {
-        // Deliberately not reported to assistantState: that would raise a chat
-        // notice (or, for FEATURE_DENIED, gate the chat on 'ai:completion')
-        // from a keystroke. The completion nudge owns this state.
-        this.setCompletionBlock(reason)
-        return null
-      }
-      // Rate limits / server errors keep feeding the shared cooldown state.
-      try { await this.call('assistantState' as any, 'reportError', aiError) } catch { /* noop */ }
-      throw e
-    }
+    // `/ai/completion` is paid by Remix and cannot run on the user's OpenRouter key.
+    return null
   }
 
   async basic_prompt(prompt: string) {
@@ -791,20 +725,15 @@ export class RemixAIPlugin extends Plugin {
     option.stream = false
     option.stream_result = false
     option.return_stream_response = false
+    // Without the agent this would reach Remix's hosted route, which is closed: ask for the key instead.
+    if (!this.deepAgentInferencer && !(this.remoteInferencer instanceof OllamaInferencer) &&
+      !(await this.call('assistantState' as any, 'requireReady').catch(() => true))) {
+      throw new Error('An OpenRouter API key is required.')
+    }
     try {
       return await (this.deepAgentInferencer?.basic_inference(prompt) ?? this.remoteInferencer.basic_prompt(prompt, option))
     } catch (e) {
-      void this.openTopUpOnCreditError(aiErrorFromException(e))
       throw e
-    }
-  }
-
-  private async openTopUpOnCreditError(aiError: AIError): Promise<void> {
-    if (!isInsufficientCreditsError(aiError)) return
-    try {
-      await this.call('planManager' as any, 'open', { reason: 'quota-exhausted', initialSection: 'topup' })
-    } catch (e) {
-      remixAILogger.warn('[RemixAI Plugin] failed to open planManager for credit error', e)
     }
   }
 
@@ -1371,36 +1300,16 @@ export class RemixAIPlugin extends Plugin {
   }
 
   /**
-   * Generates a new Remix Web3 workspace based on the provided user prompt, optionally using Retrieval-Augmented Generation (RAG) context.
-   * - If `useRag` is `true`, the function fetches additional context from a RAG API and prepends it to the user prompt.
+   * Generates a new Remix Web3 workspace based on the provided user prompt. `_useRag` is ignored: the hosted RAG API is closed.
    */
-  async generate(prompt: string, params: IParams=AssistantParams, newThreadID:string="", useRag:boolean=false, statusCallback?: (status: string) => Promise<void>): Promise<any> {
+  async generate(prompt: string, params: IParams=AssistantParams, newThreadID:string="", _useRag:boolean=false, statusCallback?: (status: string) => Promise<void>): Promise<any> {
     params.stream_result = false // enforce no stream result
     params.threadId = newThreadID
     params.provider = this.selectedModel?.provider ?? 'openrouter'
     params.model = this.selectedModel?.id ?? ''
-    useRag = false
     trackMatomoEvent(this, { category: 'ai', action: 'remixAI', name: 'GenerateNewAIWorkspace', isClick: false })
-    let userPrompt = ''
+    const userPrompt = prompt
 
-    if (useRag) {
-      statusCallback?.(await this.getLocalizedMessage('remixApp.ai.status.fetchingRAGContext'))
-      try {
-        let ragContext = ""
-        const options = { headers: { 'Content-Type': 'application/json', } }
-        const response = await axios.post(endpointUrls.rag, { query: prompt, endpoint:"query" }, options)
-        if (response.data) {
-          ragContext = response.data.response
-          userPrompt = "Using the following context: ```\n\n" + JSON.stringify(ragContext) + "```\n\n" + userPrompt
-        } else {
-          remixAILogger.log('Invalid response from RAG context API:', response.data)
-        }
-      } catch (error) {
-        remixAILogger.log('RAG context error:', error)
-      }
-    } else {
-      userPrompt = prompt
-    }
     await statusCallback?.(await this.getLocalizedMessage('remixApp.ai.status.generatingNewWorkspace'))
     if (this.deepAgentInferencer) await this.deepAgentManager.awaitReady()
     const result = await this.workspaceGenerationInferencer().generate(userPrompt, params)
@@ -1416,37 +1325,19 @@ export class RemixAIPlugin extends Plugin {
 
   /**
    * Performs any user action on the entire curren workspace or updates the workspace based on a user prompt,
-   * optionally using Retrieval-Augmented Generation (RAG) for additional context.
+   * `_useRag` is ignored: the hosted RAG API is closed.
    *
    */
-  async generateWorkspace (userPrompt: string, params: IParams=AssistantParams, newThreadID:string="", useRag:boolean=false, statusCallback?: (status: string) => Promise<void>): Promise<any> {
+  async generateWorkspace (userPrompt: string, params: IParams=AssistantParams, newThreadID:string="", _useRag:boolean=false, statusCallback?: (status: string) => Promise<void>): Promise<any> {
     params.stream_result = false // enforce no stream result
     params.threadId = newThreadID
     if (!this.selectedModel) {
       throw new Error('[remixAIPlugin.generateWorkspace] No selectedModel — wait for /permissions to load before invoking the workspace agent.')
     }
     params.provider = this.selectedModel.provider
-    useRag = false
     trackMatomoEvent(this, { category: 'ai', action: 'remixAI', name: 'WorkspaceAgentEdit', isClick: false })
 
     await statusCallback?.(await this.getLocalizedMessage('remixApp.ai.status.performingWorkspaceRequest'))
-    if (useRag) {
-      await statusCallback?.(await this.getLocalizedMessage('remixApp.ai.status.fetchingRAGContext'))
-      try {
-        let ragContext = ""
-        const options = { headers: { 'Content-Type': 'application/json', } }
-        const response = await axios.post(endpointUrls.rag, { query: userPrompt, endpoint:"query" }, options)
-        if (response.data) {
-          ragContext = response.data.response
-          userPrompt = "Using the following context: ```\n\n" + ragContext + "```\n\n" + userPrompt
-        }
-        else {
-          remixAILogger.log('Invalid response from RAG context API:', response.data)
-        }
-      } catch (error) {
-        remixAILogger.log('RAG context error:', error)
-      }
-    }
     await statusCallback?.(await this.getLocalizedMessage('remixApp.ai.status.loadingWorkspaceContext'))
     const files = !this.workspaceAgent.ctxFiles ? await this.workspaceAgent.getCurrentWorkspaceFiles() : this.workspaceAgent.ctxFiles
     userPrompt = "Using the following workspace context: ```\n" + files + "```\n\n" + userPrompt
@@ -1610,14 +1501,6 @@ export class RemixAIPlugin extends Plugin {
 
   async setOllamaModel(ollamaModelName: string) {
     return this.modelManager.setOllamaModel(ollamaModelName)
-  }
-
-  async getModelAccess(): Promise<string[]> {
-    const models = await this.permissionChecker.getModelAccess()
-    if (models.length > 0) return models
-    // No literal fallback. Empty list is a valid signal: the picker will
-    // show locked rows and clicking opens the planManager.
-    return []
   }
 
   async getOllamaModels(): Promise<{ name: string; supported: boolean }[]> {

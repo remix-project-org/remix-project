@@ -69,17 +69,26 @@ export function setOpenRouterLimits(models: ReadonlyArray<{ id?: string, context
   }]))
 }
 
-let openRouterLimitsLoad: Promise<void> | null = null
+let openRouterModelsLoad: Promise<any[]> | null = null
+
+/** OpenRouter's public model rows, fetched once (no key needed); a failure is retried on the next call. */
+export function loadOpenRouterModels(): Promise<any[]> {
+  return (openRouterModelsLoad ??= fetch('https://openrouter.ai/api/v1/models', { signal: AbortSignal.timeout(15_000) })
+    .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+    .then(body => {
+      setOpenRouterLimits(body?.data)
+      return Array.isArray(body?.data) ? body.data : []
+    })
+    .catch(e => {
+      openRouterModelsLoad = null
+      remixAILogger.warn('[modelParams] could not load OpenRouter models', e)
+      return []
+    }))
+}
 
 /** Loads OpenRouter's limits once; a failure only means the defaults below are used. */
 export function syncOpenRouterLimits(): Promise<void> {
-  return (openRouterLimitsLoad ??= fetch('https://openrouter.ai/api/v1/models', { signal: AbortSignal.timeout(15_000) })
-    .then(r => (r.ok ? r.json() : null))
-    .then(body => setOpenRouterLimits(body?.data))
-    .catch(e => {
-      openRouterLimitsLoad = null
-      remixAILogger.warn('[modelParams] could not load OpenRouter model limits', e)
-    }))
+  return loadOpenRouterModels().then(() => undefined)
 }
 
 export function resolveModelParams(

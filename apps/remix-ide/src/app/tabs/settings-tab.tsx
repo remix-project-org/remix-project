@@ -4,6 +4,7 @@ import { ViewPlugin } from '@remixproject/engine-web'
 import * as packageJson from '../../../../../package.json'
 import { RemixUiSettings } from '@remix-ui/settings' //eslint-disable-line
 import { Registry } from '@remix-project/remix-lib'
+import { isSecretHiddenFromCaller } from '../plugins/config'
 import { PluginViewWrapper } from '@remix-ui/helper'
 import { InitializationPattern, TrackingMode, MatomoState, CustomRemixApi } from '@remix-api'
 
@@ -92,6 +93,7 @@ export default class SettingsTab extends ViewPlugin {
   }
 
   get(key) {
+    if (isSecretHiddenFromCaller(key, this.currentRequest?.from)) return undefined
     return this.config.get(key)
   }
 

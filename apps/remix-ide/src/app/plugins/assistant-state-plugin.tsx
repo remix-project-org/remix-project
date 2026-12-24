@@ -4,22 +4,21 @@ import {
   createAssistantActor,
   snapshotFromActor,
   selectCanAskAI,
-  selectPlanManagerHandoff,
-  selectAvailableModels,
   selectFeatureEnabled,
   selectCooldownRemaining,
   selectCooldownDisplay,
   selectChatNotice,
-  selectDefaultModel,
-  selectModelForTask,
-  selectTaskParam,
+  markUnavailable,
+  loadOpenRouterModels,
+  parseOpenRouterModels,
+  OLLAMA_MODEL,
+  OPENROUTER_API_KEY_SETTING,
   remixAILogger,
   type AssistantSnapshot,
   type AIError,
   type AIModel,
   type ChatNotice,
-  type CooldownDisplay,
-  type PlanManagerHandoff
+  type CooldownDisplay
 } from '@remix/remix-ai-core'
 
 /**
@@ -41,7 +40,7 @@ import {
  *   - subscribe(cb) → unsubscribe                (re-render on changes)
  *   - canAskAI() → boolean                       (cheap pre-check)
  *   - requireReady({ feature? }) → boolean       (gate + auto-open planManager)
- *   - getAllowedModels() → AIModel[]             (drive model picker)
+ *   - getAvailableModels() → AIModel[]           (drive model picker)
  *   - reportRequestStarted() / reportRequestSucceeded()
  *   - reportError(error)                         (parsed AIError envelope)
  */
@@ -54,11 +53,10 @@ const profile = {
     'subscribe',
     'canAskAI',
     'requireReady',
-    'getAllowedModels',
+    'hasOpenRouterKey',
     'getAvailableModels',
     'getDefaultModel',
     'getModelForTask',
-    'getTaskParam',
     'hasFeature',
     'getCooldownRemaining',
     'getCooldownDisplay',
@@ -72,7 +70,7 @@ const profile = {
     'resetSession',
     'refreshPermissions'
   ],
-  events: ['stateChanged'],
+  events: ['stateChanged', 'keyRequired'],
   description: 'Owns the AI assistant state machine — auth/permission gating, cooldowns, and error policy.',
   kind: '',
   location: 'none',
@@ -91,6 +89,9 @@ export class AssistantStatePlugin extends Plugin {
   private cachedSnapshot: AssistantSnapshot
   // Single in-flight permissions fetch — auth events can fire in bursts.
   private permissionsRefreshing: Promise<void> | null = null
+  private modelsLoaded = false
+  private parsedRows: any[] | null = null
+  private parsedModels: AIModel[] = []
   private instanceId: number = ++__assistantStateInstanceCounter
 
   constructor() {
@@ -164,49 +165,47 @@ export class AssistantStatePlugin extends Plugin {
     return () => sub.unsubscribe()
   }
 
+  /** AI needs the user's own OpenRouter key; Remix no longer pays for requests. */
+  async hasOpenRouterKey(): Promise<boolean> {
+    try {
+      const key = await this.call('settings' as any, 'get', `settings/${OPENROUTER_API_KEY_SETTING}`)
+      return !!(key && String(key).trim())
+    } catch {
+      return false
+    }
+  }
+
   canAskAI(): boolean {
     return selectCanAskAI(this.cachedSnapshot)
   }
 
-  /** @deprecated use getAvailableModels(). Kept for legacy callers. */
-  getAllowedModels(): AIModel[] {
-    return this.getAvailableModels().filter((m) => m.available)
+  /**
+   * The picker catalogue, read straight from OpenRouter's public models list
+   * (no login, no key). Local Ollama stays on offer: it costs Remix nothing.
+   */
+  async getAvailableModels(): Promise<AIModel[]> {
+    const rows = await loadOpenRouterModels()
+    if (rows !== this.parsedRows) {
+      this.parsedRows = rows
+      this.parsedModels = parseOpenRouterModels(rows)
+    }
+    const models = this.parsedModels
+    // The list can arrive after the panel first asked (OpenRouter was slow or down): tell it to ask again.
+    if (models.length && !this.modelsLoaded) {
+      this.modelsLoaded = true
+      this.emit('stateChanged', this.cachedSnapshot)
+    }
+    return [...markUnavailable(models, this.cachedSnapshot.unavailableModels), OLLAMA_MODEL]
   }
 
-  /**
-   * Full model catalogue for the picker. Each entry carries `available`
-   * (false → render locked + open planManager on click) and `requiredFeature`
-   * for the upgrade prompt.
-   */
-  getAvailableModels(): AIModel[] {
-    return selectAvailableModels(this.cachedSnapshot)
+  /** The first free tool-capable OpenRouter model; null while OpenRouter's list is unreachable. */
+  async getDefaultModel(): Promise<AIModel | null> {
+    return (await this.getAvailableModels()).find((m) => m.isDefault && m.available) ?? null
   }
 
-  /**
-   * The chat-default model the backend marks `is_default: true`. Returns
-   * null when permissions haven't loaded — callers MUST handle null and
-   * never substitute a hardcoded model id.
-   */
-  getDefaultModel(): AIModel | null {
-    return selectDefaultModel(this.cachedSnapshot)
-  }
-
-  /**
-   * Backend-driven model id for a named task (e.g. 'dapp_generator').
-   * Returns null when the task isn't advertised in `permissions.task_models`;
-   * callers MUST throw rather than fall back to a literal model id.
-   */
-  getModelForTask(taskId: string): string | null {
-    return selectModelForTask(this.cachedSnapshot, taskId)
-  }
-
-  /**
-   * Backend-driven param value for a named task (e.g. max_tokens). Returns
-   * null when the value isn't advertised; callers may apply a documented
-   * default ONLY at the call site, not via shared constants.
-   */
-  getTaskParam(taskId: string, key: string): number | string | boolean | null {
-    return selectTaskParam(this.cachedSnapshot, taskId, key)
+  /** The backend's per-task assignments are gone; callers keep the user's selected model. */
+  getModelForTask(_taskId: string): string | null {
+    return null
   }
 
   /**
@@ -245,41 +244,14 @@ export class AssistantStatePlugin extends Plugin {
   }
 
   /**
-   * Gate helper. Returns true if the caller may proceed; returns false
-   * AND opens the plan manager with the right reason if not.
-   *
-   * `feature` is optional — pass it when the call site is for a specific
-   * `ai:*` capability so the planManager can highlight it on the upgrade
-   * screen.
+   * Gate helper. Returns true if the caller may proceed. Without the user's
+   * OpenRouter key it announces `keyRequired` (the chat shows the key card)
+   * and returns false. `local` skips the check for models that run on the
+   * user's own machine.
    */
-  async requireReady(opts: { feature?: string } = {}): Promise<boolean> {
-    const snap = this.cachedSnapshot
-    if (selectCanAskAI(snap)) return true
-
-    // Cooldown-only block (rate-limit / blocked) → still allow the call.
-    // The banner is informational; if the user wants to retry while
-    // rate-limited, that's their choice and the backend will reject it
-    // with a fresh error envelope. Plan upgrades don't lift rate-limits,
-    // so there's nothing to gate.
-    if (snap.cooldown !== 'none' && !snap.gateReason) return true
-
-    // Decide the hand-off reason. If the snapshot already carries a
-    // gate, use it. If there's no gate but cooldown is active, we don't
-    // open the planManager — the UI shows a countdown and the user waits.
-    let handoff: PlanManagerHandoff | null = selectPlanManagerHandoff(snap)
-    if (!handoff && snap.availability === 'gated' && !snap.isAuthenticated) {
-      handoff = { reason: 'auth-required' }
-    }
-    if (!handoff && opts.feature && snap.availability !== 'available') {
-      handoff = { reason: 'feature-required', requiredFeature: opts.feature }
-    }
-    if (handoff) {
-      try {
-        await this.call('planManager' as any, 'open', handoff)
-      } catch (e) {
-        remixAILogger.warn('[assistantState] failed to open planManager', e)
-      }
-    }
+  async requireReady(opts: { feature?: string, local?: boolean } = {}): Promise<boolean> {
+    if (opts.local || await this.hasOpenRouterKey()) return true
+    this.emit('keyRequired')
     return false
   }
 

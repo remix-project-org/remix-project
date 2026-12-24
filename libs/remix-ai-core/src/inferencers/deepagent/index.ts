@@ -106,6 +106,7 @@ export {
   setModelCatalog,
   getModelCatalog,
   lookupCatalogEntry,
+  loadOpenRouterModels,
   PROVIDER_PARAM_DEFAULTS,
   type ResolvedModelParams
 } from './modelParams'
