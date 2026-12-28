@@ -1,9 +1,20 @@
 import { Plugin } from '@remixproject/engine'
 import * as packageJson from '../../../../../package.json'
+import { QueryParams } from '@remix-project/remix-lib'
 import {
   createAssistantActor,
   snapshotFromActor,
   selectCanAskAI,
+  selectPlanManagerHandoff,
+  selectAvailableModels,
+  selectDefaultModel,
+  selectModelForTask,
+  selectTaskParam,
+  isMaintenanceMode,
+  setMaintenanceMode,
+  maintenanceFromConfig,
+  maintenanceOverrideFromUrl,
+  lastKnownMaintenance,
   selectFeatureEnabled,
   selectCooldownRemaining,
   selectCooldownDisplay,
@@ -18,7 +29,8 @@ import {
   type AIError,
   type AIModel,
   type ChatNotice,
-  type CooldownDisplay
+  type CooldownDisplay,
+  type PlanManagerHandoff
 } from '@remix/remix-ai-core'
 
 /**
@@ -54,9 +66,11 @@ const profile = {
     'canAskAI',
     'requireReady',
     'hasOpenRouterKey',
+    'getAllowedModels',
     'getAvailableModels',
     'getDefaultModel',
     'getModelForTask',
+    'getTaskParam',
     'hasFeature',
     'getCooldownRemaining',
     'getCooldownDisplay',
@@ -107,7 +121,21 @@ export class AssistantStatePlugin extends Plugin {
     })
   }
 
+  /** Maintenance mode follows the app config; a change reloads every list that depends on it. */
+  private applyMaintenance(on: boolean): void {
+    if (on === isMaintenanceMode()) return
+    setMaintenanceMode(on)
+    this.emit('stateChanged', this.cachedSnapshot)
+  }
+
   async onActivation(): Promise<void> {
+    // A `?maintenance=true` link applies before the app config has arrived.
+    const forced = maintenanceOverrideFromUrl((new QueryParams().get() as Record<string, string>).maintenance, typeof sessionStorage !== 'undefined' ? sessionStorage : undefined)
+    // Until the config arrives, trust the last answer the backend gave: failing open would let Remix-paid requests through.
+    if (forced || lastKnownMaintenance(typeof localStorage !== 'undefined' ? localStorage : undefined)) setMaintenanceMode(true)
+    this.on('auth' as any, 'appConfigChanged', (config: unknown) => this.applyMaintenance(forced || maintenanceFromConfig(config)))
+    this.call('auth' as any, 'getAppConfig').then((config: unknown) => this.applyMaintenance(forced || maintenanceFromConfig(config))).catch(() => { /* auth not active yet: appConfigChanged follows */ })
+
     // The auth plugin re-emits `authStateChanged` after refreshPermissions(),
     // so a single listener covers both login/logout and entitlement changes.
     this.on('auth' as any, 'authStateChanged', (s: { isAuthenticated: boolean }) => {
@@ -179,11 +207,19 @@ export class AssistantStatePlugin extends Plugin {
     return selectCanAskAI(this.cachedSnapshot)
   }
 
+  /** @deprecated use getAvailableModels(). Kept for legacy callers. */
+  async getAllowedModels(): Promise<AIModel[]> {
+    return (await this.getAvailableModels()).filter((m) => m.available)
+  }
+
   /**
-   * The picker catalogue, read straight from OpenRouter's public models list
-   * (no login, no key). Local Ollama stays on offer: it costs Remix nothing.
+   * The picker catalogue. Normally the backend's, where each entry carries `available` (false →
+   * render locked + open planManager on click) and `requiredFeature`. In maintenance mode it comes
+   * straight from OpenRouter's public models list (no login, no key), and local Ollama stays on
+   * offer: it costs Remix nothing.
    */
   async getAvailableModels(): Promise<AIModel[]> {
+    if (!isMaintenanceMode()) return selectAvailableModels(this.cachedSnapshot)
     const rows = await loadOpenRouterModels()
     if (rows !== this.parsedRows) {
       this.parsedRows = rows
@@ -198,14 +234,31 @@ export class AssistantStatePlugin extends Plugin {
     return [...markUnavailable(models, this.cachedSnapshot.unavailableModels), OLLAMA_MODEL]
   }
 
-  /** The first free tool-capable OpenRouter model; null while OpenRouter's list is unreachable. */
+  /**
+   * The chat-default model: the one the backend marks `is_default: true`, or in maintenance mode
+   * the first free tool-capable OpenRouter model. Null while the list is unavailable: callers MUST
+   * handle null and never substitute a hardcoded model id.
+   */
   async getDefaultModel(): Promise<AIModel | null> {
+    if (!isMaintenanceMode()) return selectDefaultModel(this.cachedSnapshot)
     return (await this.getAvailableModels()).find((m) => m.isDefault && m.available) ?? null
   }
 
-  /** The backend's per-task assignments are gone; callers keep the user's selected model. */
-  getModelForTask(_taskId: string): string | null {
-    return null
+  /**
+   * Backend-driven model id for a named task (e.g. 'dapp_generator'). Returns null when the task
+   * isn't advertised (always, in maintenance mode); callers keep the user's selected model.
+   */
+  getModelForTask(taskId: string): string | null {
+    return isMaintenanceMode() ? null : selectModelForTask(this.cachedSnapshot, taskId)
+  }
+
+  /**
+   * Backend-driven param value for a named task (e.g. max_tokens). Returns
+   * null when the value isn't advertised; callers may apply a documented
+   * default ONLY at the call site, not via shared constants.
+   */
+  getTaskParam(taskId: string, key: string): number | string | boolean | null {
+    return selectTaskParam(this.cachedSnapshot, taskId, key)
   }
 
   /**
@@ -244,14 +297,46 @@ export class AssistantStatePlugin extends Plugin {
   }
 
   /**
-   * Gate helper. Returns true if the caller may proceed. Without the user's
-   * OpenRouter key it announces `keyRequired` (the chat shows the key card)
-   * and returns false. `local` skips the check for models that run on the
-   * user's own machine.
+   * Gate helper. Returns true if the caller may proceed. In maintenance mode it needs the user's
+   * own OpenRouter key: without one it announces `keyRequired` (the chat shows the key card) and
+   * returns false; `local` skips the check for models that run on the user's own machine.
+   * Otherwise it returns false AND opens the plan manager with the right reason if the account
+   * can't ask yet. `feature` is optional: pass it for a specific `ai:*` capability so the
+   * planManager can highlight it on the upgrade screen.
    */
   async requireReady(opts: { feature?: string, local?: boolean } = {}): Promise<boolean> {
-    if (opts.local || await this.hasOpenRouterKey()) return true
-    this.emit('keyRequired')
+    if (isMaintenanceMode()) {
+      if (opts.local || await this.hasOpenRouterKey()) return true
+      this.emit('keyRequired')
+      return false
+    }
+    const snap = this.cachedSnapshot
+    if (selectCanAskAI(snap)) return true
+
+    // Cooldown-only block (rate-limit / blocked) → still allow the call.
+    // The banner is informational; if the user wants to retry while
+    // rate-limited, that's their choice and the backend will reject it
+    // with a fresh error envelope. Plan upgrades don't lift rate-limits,
+    // so there's nothing to gate.
+    if (snap.cooldown !== 'none' && !snap.gateReason) return true
+
+    // Decide the hand-off reason. If the snapshot already carries a
+    // gate, use it. If there's no gate but cooldown is active, we don't
+    // open the planManager — the UI shows a countdown and the user waits.
+    let handoff: PlanManagerHandoff | null = selectPlanManagerHandoff(snap)
+    if (!handoff && snap.availability === 'gated' && !snap.isAuthenticated) {
+      handoff = { reason: 'auth-required' }
+    }
+    if (!handoff && opts.feature && snap.availability !== 'available') {
+      handoff = { reason: 'feature-required', requiredFeature: opts.feature }
+    }
+    if (handoff) {
+      try {
+        await this.call('planManager' as any, 'open', handoff)
+      } catch (e) {
+        remixAILogger.warn('[assistantState] failed to open planManager', e)
+      }
+    }
     return false
   }
 

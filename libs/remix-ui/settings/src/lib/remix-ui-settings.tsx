@@ -390,8 +390,10 @@ export const RemixUiSettings = (props: RemixUiSettingsProps) => {
   })
   const [visibleSections, setVisibleSections] = useState<SettingsSection[]>(settingsSections)
 
-  // Own API keys are the only way to use AI, whatever the plan
-  const canUseOwnApiKeys = true
+  // In maintenance mode own API keys are the only way to use AI, whatever the plan
+  const canUseOwnApiKeys = useMemo(() => {
+    return appConfig?.['system.maintenance_mode'] === true || features['ai:api-key']?.is_enabled === true
+  }, [features, appConfig])
 
   // Check if user has access to contextual editor feature (code analysis popover)
   const hasContextualEditorFeature = useMemo(() => {

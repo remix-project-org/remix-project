@@ -22,6 +22,7 @@ import type { PermissionsResponse } from '@remix-api'
 import { Features } from '@remix-api'
 import { ANONYMOUS_FALLBACK_MODELS, parseAIModelsFromPermissions, curateOpenRouterBrandedModels, isOpenRouterRouted, type AIModel } from '../types/models'
 import { isInsufficientCreditsError } from './ai-error'
+import { isMaintenanceMode } from '../helpers/maintenance'
 
 /**
  * Normalized AI error envelope. Mirrors the upstream ERROR_CODES.md:
@@ -600,6 +601,17 @@ export function selectFeatureEnabled(snap: AssistantSnapshot, key: string): bool
   return isFeatureEnabled(snap.permissions, key)
 }
 
+/** Map the snapshot to a plan-manager hand-off, or null if no action needed. */
+export function selectPlanManagerHandoff(snap: AssistantSnapshot): PlanManagerHandoff | null {
+  if (!snap.gateReason) return null
+  // RATE_LIMITED_GLOBAL never opens the plan manager — caller handles toast.
+  if (snap.gateReason === 'quota-exhausted' && snap.requiredFeature === null) return null
+  return {
+    reason: snap.gateReason,
+    requiredFeature: snap.requiredFeature ?? undefined
+  }
+}
+
 /** Seconds remaining on the current cooldown, or null if none. */
 export function selectCooldownRemaining(snap: AssistantSnapshot, now: number = Date.now()): number | null {
   if (snap.cooldown === 'blocked') return Number.POSITIVE_INFINITY
@@ -662,6 +674,17 @@ export function selectDefaultModel(snap: AssistantSnapshot): AIModel | null {
     ?? models.find((m) => m.available)
     ?? models[0]
     ?? null
+}
+
+/**
+ * Backend-driven model assignment for a named task (e.g. 'dapp_generator',
+ * 'completion'). Source: `permissions.task_models[taskId]`. Returns null
+ * when the task isn't advertised — callers MUST throw rather than guess.
+ */
+export function selectModelForTask(snap: AssistantSnapshot, taskId: string): string | null {
+  const tm = (snap.permissions as any)?.task_models as Record<string, string> | undefined
+  if (!tm || typeof tm[taskId] !== 'string' || !tm[taskId]) return null
+  return tm[taskId]
 }
 
 /**
@@ -816,8 +839,9 @@ export function selectChatNotice(snap: AssistantSnapshot): ChatNotice | null {
   if (GATE_OWNED_CODES.has(err.code) && snap.gateReason) return null
   if (err.code === 'FEATURE_DENIED' && snap.gateReason === 'feature-required') return null
 
-  // OpenRouter's own 429 carries a numeric code, so it arrives without one of ours.
-  const openRouterRateLimited = err.status === 429 && !COOLDOWN_RATE_LIMITED_CODES.has(err.code)
+  // In maintenance mode every error comes from the user's own OpenRouter account. Its 429 carries a
+  // numeric code, so it arrives without one of ours.
+  const openRouterRateLimited = isMaintenanceMode() && err.status === 429 && !COOLDOWN_RATE_LIMITED_CODES.has(err.code)
   switch (isInsufficientCreditsError(err) ? 'INSUFFICIENT_CREDITS' : openRouterRateLimited ? 'OPENROUTER_RATE_LIMITED' : err.code) {
   case 'PROVIDER_DENIED': {
     const d = (err.details ?? {}) as Record<string, any>
@@ -929,12 +953,31 @@ export function selectChatNotice(snap: AssistantSnapshot): ChatNotice | null {
   }
 
   case 'INSUFFICIENT_CREDITS':
+    if (isMaintenanceMode()) {
+      return {
+        severity: 'info',
+        code: '',
+        title: 'Out of OpenRouter credits',
+        message: 'Your OpenRouter account has no credits left for this model. Add credits at openrouter.ai/credits, or pick a model badged Free.',
+        actionable: false
+      }
+    }
     return {
       severity: 'info',
       code: '',
-      title: 'Out of OpenRouter credits',
-      message: 'Your OpenRouter account has no credits left for this model. Add credits at openrouter.ai/credits, or pick a model badged Free.',
-      actionable: false
+      title: 'Insufficient AI credits',
+      message: 'You do not have enough AI credits to perform this action. Please check your billing details or add more AI credits.',
+      actionable: false,
+      actions: [
+        {
+          id: 'topup-credits',
+          label: 'Top up AI credits',
+          style: 'primary',
+          plugin: 'planManager',
+          method: 'open',
+          args: [{ reason: 'quota-exhausted', initialSection: 'topup' }]
+        }
+      ]
     }
   case 'OPENROUTER_RATE_LIMITED':
     return {

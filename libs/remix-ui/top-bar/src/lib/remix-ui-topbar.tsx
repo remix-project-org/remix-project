@@ -981,12 +981,11 @@ export function RemixUiTopbar() {
               >
                 <div className="ai-mode-toggle-thumb" />
                 {modeButtons.map(ctrl => (
-                  <CustomTooltip key={ctrl.id} placement="bottom-start" tooltipText={isMaintenanceMode ? "RemixAI chat is at the moment not available as Remix is in maintenance mode, we are expecting to be fully operational in a few minutes." : ctrl.tooltip}>
+                  <CustomTooltip key={ctrl.id} placement="bottom-start" tooltipText={ctrl.tooltip}>
                     <div
-                      className={`ai-mode-btn${ctrl.isActive ? ' active' : ''}${isMaintenanceMode ? ' disabled' : ''}`}
+                      className={`ai-mode-btn${ctrl.isActive ? ' active' : ''}`}
                       data-id={ctrl.id}
-                      style={isMaintenanceMode ? { cursor: 'not-allowed', opacity: 0.5 } : undefined}
-                      onClick={isMaintenanceMode ? undefined : ctrl.onClick}
+                      onClick={ctrl.onClick}
                     >
                       {ctrl.id === 'aiReviewModeBtn' ? (
                         <span className="ai-mode-btn-icon" aria-hidden="true" />
@@ -1146,12 +1145,10 @@ export function RemixUiTopbar() {
           >
             <i className="fa fa-cog"></i>
           </span>
-          <CustomTooltip placement="bottom" tooltipText={isMaintenanceMode ? "RemixAI chat is at the moment not available as Remix is in maintenance mode, we are expecting to be fully operational in a few minutes." : ""} tooltipId="remixai-topbar-tooltip">
+          <CustomTooltip placement="bottom" tooltipText="" tooltipId="remixai-topbar-tooltip">
             <span
               className={`ms-3 remixai-topbar-icon${aiPanelActive || aiReviewModeActive ? ' active' : ''}`}
-              style={isMaintenanceMode ? { cursor: 'not-allowed', opacity: 0.5 } : undefined}
               onClick={async () => {
-                if (isMaintenanceMode) return
                 // AI mode: the chat is already in the center panel — just focus it
                 if (aiReviewModeActive) {
                   await plugin.call('remixaiassistant', 'focusChatInput')

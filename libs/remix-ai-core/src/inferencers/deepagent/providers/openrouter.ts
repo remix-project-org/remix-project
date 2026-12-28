@@ -1,7 +1,9 @@
+import { endpointUrls } from '@remix-endpoints-helper'
 import { remixAILogger } from '../../../helpers/logger'
+import { isMaintenanceMode } from '../../../helpers/maintenance'
 import { modelCallbacks } from '../../../helpers/modelTelemetry'
 import { SDK_MAX_RETRIES } from '../retryTransport'
-import { RemixChatOpenRouter } from './remixOpenRouter'
+import { ProxyChatOpenRouter, RemixChatOpenRouter } from './remixOpenRouter'
 import { openrouterFallbackModels } from './fallbackModels'
 import { ProviderAdapter } from './types'
 
@@ -31,9 +33,10 @@ export const openrouterAdapter: ProviderAdapter = {
   id: 'openrouter',
   capabilities: { tools: true, streaming: true, reasoning: true, vision: true, injectableFetch: false },
   async create({ selection, params, userApiKeys, label }) {
-    // Remix no longer pays for requests: the user's own key is the only route.
-    if (!userApiKeys?.openrouterApiKey) throw new Error('An OpenRouter API key is required. Add one under Settings → RemixAI Assistant.')
-    remixAILogger.log(`[ModelFactory] OpenRouter ${selection.modelId} maxTokens=${params.maxOutputTokens}`)
+    const useDirectApi = !!userApiKeys?.openrouterApiKey
+    // In maintenance mode Remix does not pay for requests: the user's own key is the only route.
+    if (!useDirectApi && isMaintenanceMode()) throw new Error('An OpenRouter API key is required. Add one under Settings → RemixAI Assistant.')
+    remixAILogger.log(`[ModelFactory] OpenRouter ${selection.modelId}${useDirectApi ? ' (direct API)' : ' (proxy)'} maxTokens=${params.maxOutputTokens}`)
 
     // Observed Nov 2026: with `models` present, /chat/completions routinely serves a list entry
     // rather than `model`, even when `model` is listed first. Pinned calls opt out.
@@ -52,10 +55,21 @@ export const openrouterAdapter: ProviderAdapter = {
       modelKwargs: OPENROUTER_MODEL_KWARGS
     }
 
-    return new RemixChatOpenRouter({
+    // Own key → talk to OpenRouter directly.
+    if (useDirectApi) {
+      return new RemixChatOpenRouter({
+        ...common,
+        apiKey: userApiKeys!.openrouterApiKey as string,
+        siteUrl: 'app.remix.live'
+      })
+    }
+
+    // No key → route through the Remix proxy, which swaps our bearer token for
+    // its own OpenRouter key before forwarding the body untouched.
+    return new ProxyChatOpenRouter({
       ...common,
-      apiKey: userApiKeys.openrouterApiKey,
-      siteUrl: 'app.remix.live'
+      apiKey: 'proxy-handled',
+      baseURL: `${endpointUrls.langchain}/openrouter`
     })
   }
 }

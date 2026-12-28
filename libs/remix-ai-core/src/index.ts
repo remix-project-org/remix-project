@@ -83,3 +83,4 @@ export { fetchAndSimplifyFigmaDesign } from './remix-mcp-server/handlers/DAppGen
 export { runSlitherScan } from './remix-mcp-server/handlers/CodeAnalysisHandler'
 export type { FigmaDesignResult, FigmaDesignSuccess } from './remix-mcp-server/handlers/DAppGeneratorHandler'
 export * from './remix-mcp-server/prompts/quickDappNoirPrompts'
+export * from './helpers/maintenance'

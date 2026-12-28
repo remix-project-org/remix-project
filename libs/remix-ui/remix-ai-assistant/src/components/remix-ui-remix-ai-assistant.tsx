@@ -11,7 +11,8 @@ import { isFrontierModelId, isHighCostModelId, isSubstituteModel } from '@remix/
 import { HandleOpenAICompatibleResponse, HandleOllamaResponse } from '@remix/remix-ai-core'
 //@ts-ignore
 import '../css/color.css'
-import { ModalTypes } from '@remix-ui/app'
+import { ModalTypes, AppContext } from '@remix-ui/app'
+import { isStarterCreditPack, STARTER_PACK_CREDITS } from '@remix-ui/plan-manager'
 import { MatomoEvent, AIEvent, Features, PublicPlan, ChatPromptMetadata } from '@remix-api'
 //@ts-ignore
 import { TrackingContext } from '@remix-ide/tracking'
@@ -228,8 +229,10 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   // "Sign in to chat" affordance instead of a perpetually-disabled
   // "Initialising agents…" placeholder (the route will never become
   // ready until they authenticate).
-  // The user's own OpenRouter key is the credential now: no Remix login is needed to send or attach.
-  const isAuthenticated = true
+  // In maintenance mode the user's own OpenRouter key is the credential: no Remix login is needed to send or attach.
+  const maintenanceMode = useContext(AppContext)?.appConfig?.['system.maintenance_mode'] === true
+  const [signedIn, setIsAuthenticated] = useState<boolean>(false)
+  const isAuthenticated = maintenanceMode || signedIn
 
   // Permission-derived state for the locked-model picker pills. Defaults
   // to 'hidden' so an unauthenticated/loading account never flashes a
@@ -302,6 +305,10 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   const selectedModelDegradedDetail = selectedModel
     ? Object.values(degradedModels).find(entry => entry.modelId === selectedModel.id)?.detail
     : undefined
+  // Set when a starter credit pack is confirmed; cleared once the switch to a
+  // low-cost model has actually been applied (the catalogue is refreshed
+  // asynchronously after the purchase, so the switch can't happen inline).
+  const [pendingCheapSwitch, setPendingCheapSwitch] = useState(false)
   /**
    * A switch_model request waiting for the current turn to end.
    *
@@ -314,6 +321,9 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   const [cheapModelsOnly, setCheapModelsOnly] = useState(false)
   // The armed-switch effect re-runs on every catalogue refresh; this keeps the
   // "purchase applied but nothing to switch to" event to one per purchase.
+  // The armed-switch effect re-runs on every catalogue refresh; this keeps the
+  // "purchase applied but nothing to switch to" event to one per purchase.
+  const cheapUnavailableTrackedRef = useRef(false)
   // Mirrors `selectedModel` for callbacks that must not capture a stale value
   // (the API-key change subscription lives outside the render closure).
   const selectedModelRef = useRef<AIModel | null>(null)
@@ -374,6 +384,12 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
     setChatNotice(null)
     try { void props.plugin.call('assistantState' as any, 'dismissChatNotice') } catch { /* noop */ }
   }, [props.plugin])
+
+  // Files staged before signing out could never be sent
+  const clearAttachments = attachmentState.clear
+  useEffect(() => {
+    if (!isAuthenticated) clearAttachments()
+  }, [isAuthenticated, clearAttachments])
 
   // Shown instead of sending when no OpenRouter key is stored (see assistantState.requireReady).
   const [keyCardOpen, setKeyCardOpen] = useState(false)
@@ -786,6 +802,13 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
     let isRefreshing = false // avoid circular calls
 
     const handleAuthStateChanged = async (authState: any) => {
+      // Mirror the auth flag immediately (no debounce) so the composer's
+      // sign-in CTA + disabled input react the instant the user logs out.
+      // The assistantState `stateChanged` event isn't guaranteed to re-fire
+      // on logout, so this is the reliable signal — same one the model
+      // selector resets from below.
+      setIsAuthenticated(!!authState?.isAuthenticated)
+
       if (isRefreshing) return
 
       if (refreshTimeout) {
@@ -1423,6 +1446,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
         cooldown: snap?.cooldown,
         ai_models_len: Array.isArray(snap?.permissions?.ai_models) ? snap.permissions.ai_models.length : 'absent'
       })
+      setIsAuthenticated(!!snap?.isAuthenticated)
       // Derive pill visibility from the same snapshot. `ai:modes_coming_soon`
       // wins over the specific entitlement so a soft-launch account never
       // exposes a working checkout pill.
@@ -1465,6 +1489,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
       try {
         const snap: any = await props.plugin.call('assistantState' as any, 'getSnapshot')
         if (snap) {
+          setIsAuthenticated(!!snap.isAuthenticated)
           // Reuse the same derivation as the event handler so the initial
           // pill state is correct without waiting for a stateChanged.
           onAssistantStateChange(snap)
@@ -3093,6 +3118,20 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
     }
   }, [cheapModelsOnly, availableModels, handleModelSelection, props.plugin])
 
+  // A confirmed starter credit pack arms the switch to the low-cost tier.
+  useEffect(() => {
+    const onPurchaseConfirmed = (payload: any) => {
+      const items = Array.isArray(payload?.items) ? payload.items : []
+      if (!items.some(isStarterCreditPack)) return
+      cheapUnavailableTrackedRef.current = false
+      setPendingCheapSwitch(true)
+    }
+    props.plugin.on('planManager' as any, 'purchaseConfirmed', onPurchaseConfirmed)
+    return () => {
+      props.plugin.off('planManager' as any, 'purchaseConfirmed')
+    }
+  }, [props.plugin])
+
   /**
    * Drain a queued switch_model request once the turn is over.
    *
@@ -3117,6 +3156,61 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
       })
     })
   }, [pendingModelSwitch, isStreaming, availableModels, handleModelSelection])
+
+  // Apply the armed switch as soon as the refreshed catalogue actually offers a
+  // low-cost model, then tell the user what changed and why.
+  useEffect(() => {
+    if (!pendingCheapSwitch) return
+
+    const explain = (model: AIModel) =>
+      `Your ${STARTER_PACK_CREDITS.toLocaleString()}-credit top-up unlocked the low-cost models, so the assistant switched to ${model.displayName} to make those credits last. Pick any other model from the selector whenever you want.`
+
+    // The modal lives in the plan manager, which fires it at the end of
+    // checkout so it lands whether or not this panel is open. Here we narrow
+    // the picker to the tier we just switched to and leave the record in the
+    // strip. Turning the filter on is part of announcing the switch, so it runs
+    // on both paths — including when the user already sat on a cheap model.
+    const announce = (model: AIModel) => {
+      setCheapModelsOnly(true)
+      setChatNotice({
+        severity: 'info',
+        code: 'CHEAP_MODELS_ENABLED',
+        title: `Switched to ${model.displayName}`,
+        message: explain(model),
+        actionable: false
+      })
+    }
+
+    if (selectedModel && isCheapModel(selectedModel) && selectedModel.available) {
+      setPendingCheapSwitch(false)
+      trackMatomoEvent({ category: 'ai', action: 'remixAI', name: 'cheap_models_auto_kept', value: modelKey(selectedModel), isClick: false })
+      announce(selectedModel)
+      return
+    }
+
+    const target = availableModels
+      .filter(m => m.available && m.provider !== 'ollama' && isCheapModel(m))
+      .sort((a, b) => a.sortOrder - b.sortOrder)[0]
+    if (!target) {
+      // Stay armed — the catalogue may still be refreshing after the purchase.
+      if (!cheapUnavailableTrackedRef.current) {
+        cheapUnavailableTrackedRef.current = true
+        trackMatomoEvent({ category: 'ai', action: 'remixAI', name: 'cheap_models_unavailable', value: 'no_model', isClick: false })
+      }
+      return
+    }
+
+    let cancelled = false
+    void (async () => {
+      await handleModelSelection(modelKey(target))
+      if (cancelled) return
+      setPendingCheapSwitch(false)
+      trackMatomoEvent({ category: 'ai', action: 'remixAI', name: 'cheap_models_auto_switch', value: modelKey(target), isClick: false })
+      // handleModelSelection clears the strip on entry, so announce after it.
+      announce(target)
+    })()
+    return () => { cancelled = true }
+  }, [pendingCheapSwitch, availableModels, selectedModel, handleModelSelection])
 
   const handleLockedModelClick = useCallback((selectionKey: string, _modelName: string) => {
     const { id: modelId, provider } = parseModelKey(selectionKey)
@@ -3629,7 +3723,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
           modelDegradedDetail={selectedModelDegradedDetail}
           isAuthenticated={isAuthenticated}
           onSignIn={handleSignIn}
-          hasAuditorPermission={hasAuditorPermission}
+          hasAuditorPermission={maintenanceMode || hasAuditorPermission}
           hasSkillsPermission={hasSkillsPermission}
           onUpgradeRequired={handleFeatureUpgradeRequired}
           getRequiredPlanName={getRequiredPlanName}

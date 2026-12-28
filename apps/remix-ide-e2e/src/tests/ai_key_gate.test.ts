@@ -3,11 +3,12 @@
 import { NightwatchBrowser } from 'nightwatch'
 import init from '../helpers/init'
 
-// Remix no longer pays for AI: without an OpenRouter key, the first message must raise the key card.
+// In maintenance mode Remix does not pay for AI: without an OpenRouter key, the first message must raise the key card.
 module.exports = {
   '@disabled': false,
   before: function (browser: NightwatchBrowser, done: VoidFunction) {
-    init(browser, done)
+    // `?maintenance=true` is the link form of the backend's `system.maintenance_mode` flag.
+    init(browser, done, 'http://127.0.0.1:8080/?maintenance=true')
   },
 
   'Should ask for an OpenRouter key on the first message #group1': function (browser: NightwatchBrowser) {

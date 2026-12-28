@@ -7,7 +7,7 @@ import { MCPInferencer, DeepAgentInferencer, onApiKeysChange, DeepAgentErrorType
 import { IMCPServer, IMCPConnectionStatus } from '@remix/remix-ai-core';
 import { RemixMCPServer, createRemixMCPServer } from '@remix/remix-ai-core';
 import { AIModel, isBedrockModel, BEDROCK_API_KEY_SETTING } from '@remix/remix-ai-core';
-import { aiErrorFromException, parseAIErrorEnvelope, isInsufficientCreditsError, isProviderRefusal, type AIError } from '@remix/remix-ai-core';
+import { isMaintenanceMode, aiErrorFromException, parseAIErrorEnvelope, isInsufficientCreditsError, isProviderRefusal, type AIError } from '@remix/remix-ai-core';
 import { runLightSecurityCheck, LIGHT_SECURITY_CHECK_DEFAULT_MODEL, type LightSecurityCheckOutcome, type LightSecurityCheckMode } from '@remix/remix-ai-core';
 import { AUDIT_MAX_MATCHES, buildAuditMatchSchema, buildAuditMatchPrompt, filterAuditMatches, parseLooseJson, AUDIT_CATEGORY_MATCH_PROMPT } from '@remix/remix-ai-core';
 import type { AuditMatchRequest, AuditMatchResult } from '@remix/remix-ai-core';
@@ -36,13 +36,13 @@ const profile = {
     'clearCaches', 'cancelRequest',
     'getAllowedModels', 'setModelAccess',
     'isUsingOwnApiKey', 'getApiKeyStatus', 'fallbackToProxy',
-    'getRouteStatus', 'audit_category_match', 'run_checklist_audit', 'start_checklist_audit', 'checklistAuditAction'
+    'getRouteStatus', 'audit_category_match', 'run_checklist_audit', 'start_checklist_audit', 'checklistAuditAction', 'getCompletionStatus'
   ],
   events: [
     'modelChanged',
     'chatMessageSent', 'chatPipeRequested',
     'codeExplainRequested', 'errorExplainRequested', 'vulnerabilityCheckRequested',
-    'codeCompletionUsed', 'workspaceGenerated',
+    'codeCompletionUsed', 'completionStatusChanged', 'workspaceGenerated',
     'mcpEnabled', 'mcpDisabled', 'mcpServersLoaded',
     'apiKeyModeChanged', 'onApiKeyError',
     'routeStatusChanged',
@@ -65,6 +65,12 @@ const profile = {
   version: packageJson.version,
   maintainedBy: 'Remix'
 }
+
+/** Why inline completion is not running right now; null means it is. */
+export type CompletionBlockReason = 'auth-required' | 'insufficient-credits' | 'email-unverified' | 'feature-required'
+
+/** After a credits/plan refusal, stop hitting /ai/completion on every keystroke and only probe again after this. */
+const COMPLETION_BLOCK_RETRY_MS = 5 * 60_000
 
 // add Plugin<any, CustomRemixApi>
 export class RemixAIPlugin extends Plugin {
@@ -108,6 +114,8 @@ export class RemixAIPlugin extends Plugin {
   }
   deepAgentEnabled: boolean = false
   private pendingDeepAgentThreadId: string | null = null
+  private completionBlock: CompletionBlockReason | null = null
+  private completionBlockedUntil = 0
 
   // Extracted helper modules
   private eventBridge: DeepAgentEventBridge
@@ -431,7 +439,16 @@ export class RemixAIPlugin extends Plugin {
     this.on('assistantState' as any, 'stateChanged', (snap: any) => {
       void applyDefaultFromState()
       void syncMcpServersFromReadyPermissions(snap)
+      if (this.completionBlock === 'email-unverified' && snap?.gateReason !== 'email-unverified') this.setCompletionBlock(null)
     })
+
+    // A top-up (or monthly refill) lifts the completion credit block right away
+    // instead of waiting for the retry window.
+    this.on('auth' as any, 'creditsUpdated', (credits: any) => {
+      const balance = typeof credits?.balance === 'number' ? credits.balance : 0
+      if (this.completionBlock === 'insufficient-credits' && balance > 0) this.setCompletionBlock(null)
+    })
+
 
     // Listen for tool-approval responses forwarded by the assistant UI as engine events.
     // The UI cannot use plugin.call() here because remixAI's request queue is busy with
@@ -500,6 +517,8 @@ export class RemixAIPlugin extends Plugin {
 
     // Listen to auth state changes to refresh MCP servers based on user permissions
     this.on('auth', 'authStateChanged', async (authState: any) => {
+      // New account / new entitlements — re-evaluate completion from scratch.
+      this.setCompletionBlock(null)
       await this.refreshMCPServersOnAuthChange(authState);
     });
 
@@ -680,6 +699,7 @@ export class RemixAIPlugin extends Plugin {
     } catch (e: any) {
       const aiError = this.toAIError(e)
       try { await this.call('assistantState' as any, 'reportError', aiError) } catch { /* noop */ }
+      void this.openTopUpOnCreditError(aiError)
       // Stamp the parsed envelope on the thrown error so the UI catch
       // block (and any other consumer) doesn't need to re-parse the raw
       // response. Critical for inferencer paths that throw plain Errors
@@ -712,12 +732,66 @@ export class RemixAIPlugin extends Plugin {
       : aiErrorFromException(e)
   }
 
-  /** Inline completion runs only on a local (Ollama) model; it runs on keystrokes, so it never raises a notice. */
+  /** Why inline completion is currently refused (null = available). */
+  getCompletionStatus(): CompletionBlockReason | null {
+    return this.completionBlock
+  }
+
+  private setCompletionBlock(reason: CompletionBlockReason | null): void {
+    this.completionBlockedUntil = reason ? Date.now() + COMPLETION_BLOCK_RETRY_MS : 0
+    if (this.completionBlock === reason) return
+    this.completionBlock = reason
+    this.emit('completionStatusChanged', reason)
+  }
+
+  /**
+   * Gate for inline completion. Unlike withAssistantGate it runs on
+   * keystrokes, so it never opens the plan manager and never raises a chat
+   * notice. Refusals the user can fix (signed out, out of credits, unverified
+   * email, plan) are published as `completionStatusChanged` for the nudge
+   * plugin to surface, and repeats are answered locally (null) instead of
+   * re-hitting /ai/completion on every keystroke.
+   */
   private async withCompletionGate<T>(run: () => Promise<T>): Promise<T | null> {
     // Local models: no account, credits or plan involved.
     if (this.remoteInferencer instanceof OllamaInferencer) return run()
-    // `/ai/completion` is paid by Remix and cannot run on the user's OpenRouter key.
-    return null
+    // In maintenance mode `/ai/completion` is paid by Remix and cannot run on the user's OpenRouter key.
+    if (isMaintenanceMode()) return null
+    if (this.completionBlock && this.completionBlock !== 'auth-required' && Date.now() < this.completionBlockedUntil) return null
+    let snap: any = null
+    try { snap = await this.call('assistantState' as any, 'getSnapshot') } catch { /* assistantState not active */ }
+    if (snap && !snap.isAuthenticated) {
+      this.setCompletionBlock('auth-required')
+      return null
+    }
+    if (snap?.gateReason === 'email-unverified') {
+      this.setCompletionBlock('email-unverified')
+      return null
+    }
+    try { await this.call('assistantState' as any, 'reportRequestStarted') } catch { /* noop */ }
+    try {
+      const result = await run()
+      try { await this.call('assistantState' as any, 'reportRequestSucceeded') } catch { /* noop */ }
+      this.setCompletionBlock(null)
+      return result
+    } catch (e: any) {
+      const aiError = this.toAIError(e)
+      const reason: CompletionBlockReason | null = isInsufficientCreditsError(aiError)
+        ? 'insufficient-credits'
+        : aiError.code === 'FEATURE_DENIED'
+          ? 'feature-required'
+          : aiError.code === 'EMAIL_NOT_VERIFIED' ? 'email-unverified' : null
+      if (reason) {
+        // Deliberately not reported to assistantState: that would raise a chat
+        // notice (or, for FEATURE_DENIED, gate the chat on 'ai:completion')
+        // from a keystroke. The completion nudge owns this state.
+        this.setCompletionBlock(reason)
+        return null
+      }
+      // Rate limits / server errors keep feeding the shared cooldown state.
+      try { await this.call('assistantState' as any, 'reportError', aiError) } catch { /* noop */ }
+      throw e
+    }
   }
 
   async basic_prompt(prompt: string) {
@@ -725,17 +799,29 @@ export class RemixAIPlugin extends Plugin {
     option.stream = false
     option.stream_result = false
     option.return_stream_response = false
-    // Without the agent this would reach Remix's hosted route, which is closed: ask for the key instead.
-    if (!this.deepAgentInferencer && !(this.remoteInferencer instanceof OllamaInferencer) &&
+    // In maintenance mode, without the agent this would reach Remix's hosted route, which is closed: ask for the key instead.
+    if (isMaintenanceMode() && !this.deepAgentInferencer && !(this.remoteInferencer instanceof OllamaInferencer) &&
       !(await this.call('assistantState' as any, 'requireReady').catch(() => true))) {
       throw new Error('An OpenRouter API key is required.')
     }
     try {
       return await (this.deepAgentInferencer?.basic_inference(prompt) ?? this.remoteInferencer.basic_prompt(prompt, option))
     } catch (e) {
+      void this.openTopUpOnCreditError(aiErrorFromException(e))
       throw e
     }
   }
+
+  private async openTopUpOnCreditError(aiError: AIError): Promise<void> {
+    // In maintenance mode a credit error is about the user's own OpenRouter account, not a Remix plan.
+    if (isMaintenanceMode() || !isInsufficientCreditsError(aiError)) return
+    try {
+      await this.call('planManager' as any, 'open', { reason: 'quota-exhausted', initialSection: 'topup' })
+    } catch (e) {
+      remixAILogger.warn('[RemixAI Plugin] failed to open planManager for credit error', e)
+    }
+  }
+
 
   /**
    * Match a contract against the audit checklist taxonomy, for the checklist
