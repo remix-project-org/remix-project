@@ -1190,8 +1190,6 @@ export const uploadFolder = async (target, targetFolder: string, cb?: (err: Erro
 
 export type WorkspaceType = { name: string; isGitRepo: boolean; hasGitSubmodules: boolean; branches?: { remote: any; name: string }[]; currentBranch?: string; remoteId?: string; cloudUuid?: string }
 export const getWorkspaces = async (): Promise<WorkspaceType[]> | undefined => {
-  // Callers outside the file panel (the top bar's workspace menu) can run before the file
-  // panel sets the plugin up; they used to fail on `plugin.fileProviders` and get an empty list.
   if (!plugin) await pluginReady
   return workspaceOperationQueue.run(async function getWorkspaces() {
     try {
