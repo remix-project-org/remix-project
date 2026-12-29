@@ -193,39 +193,6 @@ export function getCircleToolsForCircleSpecialist(tools: DynamicStructuredTool[]
   return circleTools
 }
 
-export function filterOutSpecialistTools(tools: DynamicStructuredTool[]): DynamicStructuredTool[] {
-  const etherscanToolNames = new Set(getEtherscanToolsForEtherscanSpecialist(tools).map(t => t.name))
-  const theGraphToolNames = new Set(getTheGraphToolsForTheGraphSpecialist(tools).map(t => t.name))
-  const alchemyToolNames = new Set(getAlchemyToolsForAlchemySpecialist(tools).map(t => t.name))
-  const circleToolNames = new Set(getCircleToolsForCircleSpecialist(tools).map(t => t.name))
-  const educationToolNames = new Set(getEducationToolsForWeb3Educator(tools).map(t => t.name))
-  const securityToolNames = new Set(getSecurityToolsForSecurityAuditor(tools).map(t => t.name))
-  const debugToolNames = new Set(getDebugToolsForDebugSpecialist(tools).map(t => t.name))
-  const solidityToolNames = new Set(getSolidityToolsForSolidityEngineer(tools).map(t => t.name))
-  const webSearchToolNames = new Set(getWebSearchToolsForWebSearchSpecialist(tools).map(t => t.name))
-  const frontendToolNames = new Set(getQuickDappToolsForQuickDappSpecialist(tools).map(t => t.name))
-  const conversionToolNames = new Set(getConversionToolsForConversionSpecialist(tools).map(t => t.name))
-  const soldityComplierToolNames = new Set(getToolForSolidityCompiler(tools).map(t => t.name))
-  const contractRunnerToolNames = new Set(getToolsForDeployer(tools).map(t => t.name))
-
-  const filteredTools = tools.filter(tool =>
-    !etherscanToolNames.has(tool.name) &&
-    !theGraphToolNames.has(tool.name) &&
-    !alchemyToolNames.has(tool.name) &&
-    !circleToolNames.has(tool.name) &&
-    !educationToolNames.has(tool.name) &&
-    !securityToolNames.has(tool.name) &&
-    !debugToolNames.has(tool.name) &&
-    !solidityToolNames.has(tool.name) &&
-    !webSearchToolNames.has(tool.name) &&
-    !conversionToolNames.has(tool.name) &&
-    !frontendToolNames.has(tool.name) &&
-    !soldityComplierToolNames.has(tool.name) &&
-    !contractRunnerToolNames.has(tool.name)
-  )
-  return filteredTools
-}
-
 export function getFileOperationTools(tools: DynamicStructuredTool[]): DynamicStructuredTool[] {
   const fileOperationToolNames = [
     'directory_list',
@@ -251,22 +218,6 @@ export function getFileOperationTools(tools: DynamicStructuredTool[]): DynamicSt
 export function getFileOperationToolsForAuditor(tools: DynamicStructuredTool[]): DynamicStructuredTool[] {
   const destructive = new Set(['file_delete', 'file_move'])
   return getFileOperationTools(tools).filter(tool => !destructive.has(tool.name))
-}
-
-export function filterOutFileOperationTools(tools: DynamicStructuredTool[]): DynamicStructuredTool[] {
-  const fileOperationToolNames = [
-    'directory_list',
-    'read_file_chunk',
-    'grep_file'
-  ]
-
-  // Filter tools that start with 'file_' or are in the specific list
-  const filteredTools = tools.filter(tool =>
-    !tool.name.startsWith('file_') &&
-    !fileOperationToolNames.includes(tool.name)
-  )
-
-  return filteredTools
 }
 
 export function getQuickDappToolsForQuickDappSpecialist(tools: DynamicStructuredTool[]): DynamicStructuredTool[] {

@@ -85,11 +85,6 @@ export type ApprovalScope = 'once' | 'session' | 'always' | 'deny'
 export type ScreenCapturePolicy = 'ask' | 'always' | 'never'
 export const SCREEN_CAPTURE_SETTING = 'ai-screen-capture-consent'
 
-export interface ToolPolicyConfig {
-  defaultPolicy: ToolApprovalPolicy
-  perToolOverrides?: Record<string, ToolApprovalPolicy>
-}
-
 // Read-only tools that never require approval.
 // Any tool NOT in this set and NOT in TOOL_METADATA defaults to { risk: 'medium' },
 // which triggers the approval modal under the 'ask_risky' policy.

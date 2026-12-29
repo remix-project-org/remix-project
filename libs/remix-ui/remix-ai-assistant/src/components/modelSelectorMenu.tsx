@@ -5,6 +5,7 @@ import { groupListType } from '../types/componentTypes'
 import { AIModel, modelKey, byokKeyState, isAutoModelId, isCheapModel, modelVendor, type ByokKeyState } from '@remix/remix-ai-core'
 
 const PROVIDER_LABELS: Record<string, string> = {
+  free: 'Free Models',
   anthropic: 'Anthropic',
   openai: 'OpenAI',
   mistralai: 'Mistral AI',
@@ -17,6 +18,8 @@ const providerLabel = (provider: string) => PROVIDER_LABELS[provider] ?? provide
 
 const providerIcon = (provider: string): React.ReactNode => {
   switch (provider) {
+  case 'free':
+    return <i className="fa-solid fa-gift" />
   case 'openai':
     return <SiOpenai />
   case 'anthropic':
@@ -54,6 +57,9 @@ const providerIcon = (provider: string): React.ReactNode => {
 const isSignInModel = (model: AIModel) => model.id === '__signin__'
 
 const isAutoModel = (model: AIModel) => isAutoModelId(model.id)
+
+/** Free models share one group; everything else groups under its vendor. */
+const groupOf = (model: AIModel) => (model.free ? 'free' : modelVendor(model))
 
 /** Models picked from this menu, most recent first (per browser). */
 const RECENT_MODELS_KEY = 'remix_ai_recent_models'
@@ -147,7 +153,7 @@ const ModelRow: React.FC<ModelRowProps> = ({ model, rowKey, dataId, selected, ac
     onClick={onPick}
   >
     {withIcon && <span className={`rai-mm-brand ${selected ? 'is-on' : ''}`}>{providerIcon(modelVendor(model))}</span>}
-    <span className="rai-mm-name">{model.displayName}</span>
+    <span className="rai-mm-name">{model.displayName}{model.free && <span className="badge bg-success ms-1" data-id="rai-mm-free">Free</span>}</span>
     {lockNote?.short && <span className="rai-mm-note">{lockNote.short}</span>}
     {selected && <i className="fa-solid fa-check rai-mm-check"></i>}
     {lockNote && <i className="fa-solid fa-lock rai-mm-lock"></i>}
@@ -251,7 +257,7 @@ export default function ModelSelectorMenu(props: ModelSelectorMenuProps) {
     for (const model of props.availableModels) {
       if (isSignInModel(model) || isAutoModel(model)) continue
       if (!passesCheapFilter(model)) continue
-      const vendor = modelVendor(model)
+      const vendor = groupOf(model)
       const list = byProvider.get(vendor) ?? []
       list.push(model)
       byProvider.set(vendor, list)
@@ -269,7 +275,7 @@ export default function ModelSelectorMenu(props: ModelSelectorMenuProps) {
     if (!props.currentChoice || props.currentChoice === 'auto') return undefined
     return props.availableModels.find(m => !isSignInModel(m) && !isAutoModel(m) && modelKey(m) === props.currentChoice)
   }, [props.availableModels, props.currentChoice])
-  const selectedProvider = selectedModel ? modelVendor(selectedModel) : undefined
+  const selectedProvider = selectedModel ? groupOf(selectedModel) : undefined
 
   const [expanded, setExpanded] = useState<string | null>(selectedProvider ?? null)
 

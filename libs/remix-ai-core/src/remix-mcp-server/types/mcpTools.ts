@@ -209,34 +209,6 @@ export interface DebugSessionArgs {
   transactionHash?: string;
 }
 
-export interface StartDebuggerArgs {
-  txHash: string;
-}
-
-export interface InspectVariableArgs {
-  variable: string;
-  scope?: string;
-}
-
-/**
- * Analysis tool argument types
- */
-export interface StaticAnalysisArgs {
-  file?: string;
-  modules?: string[];
-}
-
-export interface SecurityScanArgs {
-  file?: string;
-  depth?: 'basic' | 'detailed' | 'comprehensive';
-}
-
-export interface GasEstimationArgs {
-  contractName: string;
-  methodName?: string;
-  args?: any[];
-}
-
 /**
  * Amp query argument types
  */
@@ -244,25 +216,6 @@ export interface AmpQueryArgs {
   query: string;
   baseUrl?: string;
   authToken?: string;
-}
-
-/**
- * Workspace tool argument types
- */
-export interface CreateWorkspaceArgs {
-  name: string;
-  template?: string;
-  isLocalhost?: boolean;
-}
-
-export interface SwitchWorkspaceArgs {
-  name: string;
-}
-
-export interface ImportProjectArgs {
-  source: 'github' | 'ipfs' | 'url';
-  path: string;
-  workspace?: string;
 }
 
 /**
@@ -362,38 +315,6 @@ export interface DebugSessionResult {
   transactionHash?: string;
   status: string;
   createdAt: string;
-}
-
-export interface AnalysisResult {
-  file: string;
-  issues: {
-    severity: 'error' | 'warning' | 'info';
-    message: string;
-    line?: number;
-    column?: number;
-    rule?: string;
-  }[];
-  metrics: {
-    complexity: number;
-    linesOfCode: number;
-    maintainabilityIndex: number;
-  };
-}
-
-export interface TestResult {
-  success: boolean;
-  tests: {
-    name: string;
-    status: 'passed' | 'failed' | 'skipped';
-    duration: number;
-    error?: string;
-  }[];
-  coverage?: {
-    statements: number;
-    branches: number;
-    functions: number;
-    lines: number;
-  };
 }
 
 export interface AmpQueryResult<T = any> {

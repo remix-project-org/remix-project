@@ -150,6 +150,7 @@ export const PromptArea: React.FC<PromptAreaProps> = ({
     baseTrackEvent?.<T>(event)
   }
   const appContext = useContext(AppContext)
+  // Maintenance mode only locks sign-in: the chat keeps working on the user's own OpenRouter key.
   const isMaintenanceMode = appContext?.appConfig?.['system.maintenance_mode'] === true
   const { features } = useAuth()
   // Single source of truth for "does the signed-in user have feature X".
@@ -157,13 +158,15 @@ export const PromptArea: React.FC<PromptAreaProps> = ({
   // array of feature entries). Used to gate slash commands behind the
   // plan manager.
   const hasFeature = useCallback((feature: string): boolean => {
+    // In maintenance mode no plan applies: every command runs on the user's own OpenRouter key.
+    if (isMaintenanceMode) return true
     if (!features) return false
     if (Array.isArray(features)) return features.some((f: any) => f?.feature_name === feature && f?.is_enabled !== false)
     const entry = (features as Record<string, any>)[feature]
     if (entry == null) return false
     if (typeof entry === 'boolean') return entry
     return entry?.is_enabled !== false && entry?.allowed !== false
-  }, [features])
+  }, [features, isMaintenanceMode])
 
   const [showAutocomplete, setShowAutocomplete] = useState(false)
   const [selectedCommandIndex, setSelectedCommandIndex] = useState(0)
@@ -670,13 +673,13 @@ export const PromptArea: React.FC<PromptAreaProps> = ({
           id="remix-ai-prompt-input"
           data-id="remix-ai-prompt-input"
           value={input}
-          disabled={isStreaming || !composerReady || isMaintenanceMode}
+          disabled={isStreaming || !composerReady}
           onChange={e => {
             setInput(e.target.value)
           }}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
-          placeholder={isMaintenanceMode ? "RemixAI chat is not available while Remix is in maintenance mode." : placeholderText}
+          placeholder={placeholderText}
         />
         {activeCommandHint && (
           <div className="ai-composer-hint" data-id="command-hint">
@@ -708,7 +711,6 @@ export const PromptArea: React.FC<PromptAreaProps> = ({
               aria-label="Attach, prompts and commands"
               aria-expanded={menuOpen}
               title="Attach, prompts and commands"
-              disabled={isMaintenanceMode}
               onClick={() => {
                 // One composer menu at a time: opening "+" closes the model menu
                 if (!menuOpen) setShowModelSelector?.(false)
@@ -732,7 +734,6 @@ export const PromptArea: React.FC<PromptAreaProps> = ({
                   className={`ai-model-btn ${showModelSelector ? 'on' : ''}`}
                   data-assist-btn="assistant-selector-btn"
                   data-id="ai-model-selector-btn"
-                  disabled={isMaintenanceMode}
                   ref={modelBtnRef}
                 >
                   {selectedModel && (

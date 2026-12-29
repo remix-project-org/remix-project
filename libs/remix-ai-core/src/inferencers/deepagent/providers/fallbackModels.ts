@@ -104,10 +104,12 @@ export function openrouterFallbackModels(
   // more sibling rather than shortening the chain.
   const backstops = OPENROUTER_BACKSTOP_MODELS.filter(id => id !== selection.modelId && sameVendor(id))
   const target = catalog.find(m => m.id === selection.modelId)
+  // A free pick must never fall through to a paid model on the user's own key, nor a paid pick to a free one (rate-limited, may not serve tools).
+  if (target?.free) return []
 
   const similar = target
     ? catalog
-      .filter(candidate => isRoutableFallback(candidate, target.id) && sameVendor(candidate.id))
+      .filter(candidate => !candidate.free && isRoutableFallback(candidate, target.id) && sameVendor(candidate.id))
       .map(candidate => ({ id: candidate.id, score: similarity(target, candidate), sortOrder: candidate.sortOrder }))
       // Ties break on the backend's own ordering hint, which already ranks by
       // how much we want a model used.

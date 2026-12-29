@@ -27,8 +27,6 @@ export function buildAuditMatchSchema(allowedPaths: string[], maxMatches = AUDIT
   })
 }
 
-export type AuditMatchSchema = ReturnType<typeof buildAuditMatchSchema>
-
 /**
  * Trim a skeleton digest to budget.
  */

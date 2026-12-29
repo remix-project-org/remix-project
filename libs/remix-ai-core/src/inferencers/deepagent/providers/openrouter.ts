@@ -1,5 +1,6 @@
 import { endpointUrls } from '@remix-endpoints-helper'
 import { remixAILogger } from '../../../helpers/logger'
+import { isMaintenanceMode } from '../../../helpers/maintenance'
 import { modelCallbacks } from '../../../helpers/modelTelemetry'
 import { SDK_MAX_RETRIES } from '../retryTransport'
 import { ProxyChatOpenRouter, RemixChatOpenRouter } from './remixOpenRouter'
@@ -32,7 +33,9 @@ export const openrouterAdapter: ProviderAdapter = {
   id: 'openrouter',
   capabilities: { tools: true, streaming: true, reasoning: true, vision: true, injectableFetch: false },
   async create({ selection, params, userApiKeys, label }) {
-    const useDirectApi = !!(userApiKeys?.useOwnKeys && userApiKeys?.openrouterApiKey)
+    const useDirectApi = !!userApiKeys?.openrouterApiKey
+    // In maintenance mode Remix does not pay for requests: the user's own key is the only route.
+    if (!useDirectApi && isMaintenanceMode()) throw new Error('An OpenRouter API key is required. Add one under Settings → RemixAI Assistant.')
     remixAILogger.log(`[ModelFactory] OpenRouter ${selection.modelId}${useDirectApi ? ' (direct API)' : ' (proxy)'} maxTokens=${params.maxOutputTokens}`)
 
     // Observed Nov 2026: with `models` present, /chat/completions routinely serves a list entry

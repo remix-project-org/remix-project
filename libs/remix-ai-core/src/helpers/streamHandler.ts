@@ -46,19 +46,6 @@ function trackTokenUsage(usage: any, provider?: string, modelId?: string) {
   }
 }
 
-export const HandleSimpleResponse = async (response, cb?: (streamText: string) => void) => {
-  let resultText = '';
-  const parser = new JsonStreamParser();
-
-  const chunk = parser.safeJsonParse<{ generatedText: string; isGenerating: boolean }>(response);
-  for (const parsedData of chunk) {
-    resultText += parsedData.generatedText;
-    if (cb) {
-      cb(parsedData.generatedText);
-    }
-  }
-};
-
 export const HandleStreamResponse = async (streamResponse, cb: (streamText: string) => void, done_cb?: (result: string) => void) => {
   try {
     let resultText = '';

@@ -681,14 +681,6 @@ const applyQuickDappBindingUpdate = async (
   }
 }
 
-export interface DAppGenerationResult {
-  success: boolean
-  files: Record<string, string>
-  fileCount: number
-  contractAddress: string
-  message?: string
-}
-
 // ──────────────────────────────────────────────
 // Generate DApp Tool Handler
 // ──────────────────────────────────────────────

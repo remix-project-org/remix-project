@@ -10,6 +10,7 @@ import { trackMatomoEvent as baseTrackMatomoEvent, NudgeEvent, MatomoEvent, Feat
 import * as packageJson from '../../../../../package.json'
 import './nudge-widget.css'
 import axios from 'axios'
+import { isMaintenanceMode } from '@remix/remix-ai-core'
 import {
   COMPLETION_NUDGE_KINDS, CompletionPromoModal, buildCompletionNudge, completionCta,
   type CompletionNudge, type CompletionNudgeKind
@@ -1480,6 +1481,8 @@ export class NudgePlugin extends Plugin {
   /** Which completion problem the user has right now, if any. */
   private _computeCompletionKind(): CompletionNudgeKind | null {
     if (!this._copilotOn) return null
+    // Maintenance mode: Remix completion is off, so there is nothing to sign in, top up or upgrade for.
+    if (isMaintenanceMode()) return null
     // The editor never even asks for completions when signed out, so this one
     // comes from the auth facts rather than from a refused request.
     if (this.engine_.has('user:not_logged_in')) return this.engine_.has('config:login_enabled') ? 'signin' : null

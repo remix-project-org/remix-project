@@ -4,14 +4,14 @@ import { createPortal } from 'react-dom'
 //@ts-ignore
 import '../css/remix-ai-assistant.css'
 
-import { ChatCommandParser, GenerationParams, ChatHistory, HandleStreamResponse, AIModel, ANONYMOUS_FALLBACK_MODELS, remixAILogger, modelKey, parseModelKey, findModel, applyByokKeyPolicy, BYOK_API_KEY_SETTINGS, modelTransportProvider, onApiKeysChange, isAutoModelId, isCheapModel, modelSupportsVision, describeCaptureError, HARNESS_ACTION_PREFIX, type ChatAttachment, type ModelTransport } from '@remix/remix-ai-core'
+import { ChatCommandParser, GenerationParams, ChatHistory, HandleStreamResponse, AIModel, FREE_ROUTER_MODEL_ID, ANONYMOUS_FALLBACK_MODELS, remixAILogger, modelKey, parseModelKey, findModel, applyByokKeyPolicy, BYOK_API_KEY_SETTINGS, modelTransportProvider, onApiKeysChange, onDeepAgentApiKeysChanged, testApiKey, OPENROUTER_API_KEY_SETTING, isAutoModelId, isCheapModel, modelSupportsVision, describeCaptureError, HARNESS_ACTION_PREFIX, type ChatAttachment, type ModelTransport } from '@remix/remix-ai-core'
 import { ToolApprovalRequest, ApiKeyErrorEvent, SCREEN_CAPTURE_SETTING, type ApprovalScope, AIFileChange, AIFileChangeRecord, type ToolStep } from '@remix/remix-ai-core'
 import { ScreenCaptureConsentCard } from './ScreenCaptureConsentCard'
 import { isFrontierModelId, isHighCostModelId, isSubstituteModel } from '@remix/remix-ai-core/model-tiers'
 import { HandleOpenAICompatibleResponse, HandleOllamaResponse } from '@remix/remix-ai-core'
 //@ts-ignore
 import '../css/color.css'
-import { ModalTypes } from '@remix-ui/app'
+import { ModalTypes, AppContext } from '@remix-ui/app'
 import { isStarterCreditPack, STARTER_PACK_CREDITS } from '@remix-ui/plan-manager'
 import { MatomoEvent, AIEvent, Features, PublicPlan, ChatPromptMetadata } from '@remix-api'
 //@ts-ignore
@@ -25,6 +25,7 @@ import { ChatHistorySidebar } from './chatHistorySidebar'
 import { AIPanelBackButton } from './aiPanel'
 import AiChatPromptArea from './aiChatPromptArea'
 import { CooldownBanner } from './cooldownBanner'
+import { OpenRouterKeyCard } from './OpenRouterKeyCard'
 import { ChatNoticeStrip, type ChatNoticeDisplay, type ChatNoticeActionDisplay } from './chatNoticeStrip'
 import { useModelAccess } from '../hooks/useModelAccess'
 import { useAttachments, captureIdeScreenshot } from '../hooks/useAttachments'
@@ -152,7 +153,7 @@ const THINKING_MIN_VISIBLE_MS = 2000
 const NO_STALE_KEYS = new Set<string>()
 
 /** Chat notices raised by this component rather than read from assistantState. */
-const LOCAL_CHAT_NOTICE_CODES = new Set(['MODEL_SUBSTITUTED', 'AUDIT_MODEL_HINT'])
+const LOCAL_CHAT_NOTICE_CODES = new Set(['MODEL_SUBSTITUTED', 'AUDIT_MODEL_HINT', 'API_KEY_REQUIRED'])
 // Characters of answer text kept to place a file change in the answer
 const CHANGE_ANCHOR_LENGTH = 40
 // Names an editor diff side after its content: the editor reuses a model with the same name without updating it
@@ -228,7 +229,10 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   // "Sign in to chat" affordance instead of a perpetually-disabled
   // "Initialising agents…" placeholder (the route will never become
   // ready until they authenticate).
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false)
+  // In maintenance mode the user's own OpenRouter key is the credential: no Remix login is needed to send or attach.
+  const maintenanceMode = useContext(AppContext)?.appConfig?.['system.maintenance_mode'] === true
+  const [signedIn, setIsAuthenticated] = useState<boolean>(false)
+  const isAuthenticated = maintenanceMode || signedIn
 
   // Permission-derived state for the locked-model picker pills. Defaults
   // to 'hidden' so an unauthenticated/loading account never flashes a
@@ -317,6 +321,8 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   const [cheapModelsOnly, setCheapModelsOnly] = useState(false)
   // The armed-switch effect re-runs on every catalogue refresh; this keeps the
   // "purchase applied but nothing to switch to" event to one per purchase.
+  // The armed-switch effect re-runs on every catalogue refresh; this keeps the
+  // "purchase applied but nothing to switch to" event to one per purchase.
   const cheapUnavailableTrackedRef = useRef(false)
   // Mirrors `selectedModel` for callbacks that must not capture a stale value
   // (the API-key change subscription lives outside the render closure).
@@ -373,16 +379,47 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   const [chatNotice, setChatNotice] = useState<ChatNoticeDisplay | null>(null)
   // Images staged on the composer for the next prompt.
   const attachmentState = useAttachments()
+
+  const dismissChatNotice = useCallback(() => {
+    setChatNotice(null)
+    try { void props.plugin.call('assistantState' as any, 'dismissChatNotice') } catch { /* noop */ }
+  }, [props.plugin])
+
   // Files staged before signing out could never be sent
   const clearAttachments = attachmentState.clear
   useEffect(() => {
     if (!isAuthenticated) clearAttachments()
   }, [isAuthenticated, clearAttachments])
 
-  const dismissChatNotice = useCallback(() => {
-    setChatNotice(null)
-    try { void props.plugin.call('assistantState' as any, 'dismissChatNotice') } catch { /* noop */ }
+  // Shown instead of sending when no OpenRouter key is stored (see assistantState.requireReady).
+  const [keyCardOpen, setKeyCardOpen] = useState(false)
+  useEffect(() => {
+    const open = () => setKeyCardOpen(true)
+    props.plugin.on('assistantState' as any, 'keyRequired', open)
+    return () => { props.plugin.off('assistantState' as any, 'keyRequired') }
   }, [props.plugin])
+
+  const saveOpenRouterKey = useCallback(async (key: string): Promise<string | null> => {
+    const trimmed = key.trim()
+    const result = await testApiKey('openrouter', trimmed)
+    if (!result.isValid) return result.error || 'This key was rejected by OpenRouter'
+    await props.plugin.call('config' as any, 'setAppParameter', `settings/${OPENROUTER_API_KEY_SETTING}`, trimmed)
+    await props.plugin.call('config' as any, 'setAppParameter', 'settings/deepagent-api-keys-config', true)
+    onDeepAgentApiKeysChanged()
+    setKeyCardOpen(false)
+    return null
+  }, [props.plugin])
+
+  const skipKeyCard = useCallback(() => {
+    setKeyCardOpen(false)
+    setChatNotice({
+      severity: 'info',
+      code: 'API_KEY_REQUIRED',
+      title: 'Message not sent',
+      message: 'Remix AI needs your OpenRouter API key. Add one under Settings → RemixAI Assistant → Bring Your Own API Keys, or send a message again to be asked here.',
+      actionable: false
+    })
+  }, [])
 
   const handleChatNoticeAction = useCallback(async (action: ChatNoticeActionDisplay) => {
     if (!action?.plugin || !action?.method) return
@@ -437,9 +474,12 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
     }
   }, [props.plugin.externalMessage])
 
+  const reportedMessagesRef = useRef(new WeakSet<object>())
   // Sync messages when initialMessages changes (e.g., when loading a different conversation)
   useEffect(() => {
-    if (props.initialMessages) {
+    // An array this panel reported itself is stale, not a load: the first prompt re-renders the
+    // plugin with the history from before it, which used to wipe the message just sent.
+    if (props.initialMessages && !reportedMessagesRef.current.has(props.initialMessages)) {
       // A saved conversation has no harness still running on it: no stale working dots.
       setMessages(props.initialMessages.map(m => (m.working ? { ...m, working: false } : m)))
     }
@@ -1145,7 +1185,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
     const handleModelUsed = (data: { model: string; threadId?: string }) => {
       if (isStoppedRef.current) return
       const selected = selectedModelRef.current
-      if (!isAutoModelId(selected?.id)) {
+      if (!isAutoModelId(selected?.id) && selected?.id !== FREE_ROUTER_MODEL_ID) {
         // A concrete pick that OpenRouter served with a fallback model. The
         // user is billed for the model that answered, so they must see it.
         const served = data?.model
@@ -1675,6 +1715,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
 
   // bubble messages up to parent
   useEffect(() => {
+    reportedMessagesRef.current.add(messages)
     props.onMessagesChange?.(messages)
   }, [messages, props.onMessagesChange])
 
@@ -2454,7 +2495,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
       // feature-blocked this opens planManager with the right reason and
       // returns false so we never show an orphan user bubble + null error.
       try {
-        const ready = await props.plugin.call('assistantState' as any, 'requireReady')
+        const ready = await props.plugin.call('assistantState' as any, 'requireReady', { local: selectedModel?.provider === 'ollama' })
         if (!ready) return
       } catch { /* assistantState not active — fall through to legacy behaviour */ }
 
@@ -2880,7 +2921,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
     // requireReady opens planManager and returns false — we preserve the
     // typed prompt (which can be long) so it isn't silently wiped.
     try {
-      const ready = await props.plugin.call('assistantState' as any, 'requireReady')
+      const ready = await props.plugin.call('assistantState' as any, 'requireReady', { local: selectedModelRef.current?.provider === 'ollama' })
       if (!ready) return
     } catch { /* assistantState not active — fall through, sendPrompt will retry the check */ }
 
@@ -3040,7 +3081,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
   }, [props.plugin, modelAccess, pushSystemNotice])
 
   const hasCheapModels = useMemo(
-    () => availableModels.some(m => isCheapModel(m)),
+    () => availableModels.some(m => isCheapModel(m) && !m.free && m.available && m.provider !== 'ollama'),
     [availableModels]
   )
 
@@ -3056,9 +3097,9 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
     trackMatomoEvent({ category: 'ai', action: 'remixAI', name: next ? 'cheap_models_on' : 'cheap_models_off', value: 'manual', isClick: true })
 
     if (next) {
-      // Switch to the first available cheap model
+      // Switch to the first available paid cheap model: free ones have tight daily limits
       const target = availableModels
-        .filter(m => m.available && m.provider !== 'ollama' && isCheapModel(m))
+        .filter(m => m.available && m.provider !== 'ollama' && isCheapModel(m) && !m.free)
         .sort((a, b) => a.sortOrder - b.sortOrder)[0]
       if (target) void handleModelSelection(modelKey(target), { keepMenuOpen: true })
     } else {
@@ -3599,6 +3640,11 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
               }}
             />
           )}
+          {keyCardOpen && (
+            <div className="rai-panel-strip">
+              <OpenRouterKeyCard onSave={saveOpenRouterKey} onSkip={skipKeyCard} />
+            </div>
+          )}
           {chatNotice && (
             <div className="rai-panel-strip">
               <ChatNoticeStrip
@@ -3613,7 +3659,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
               <div
                 className="rai-run-model"
                 data-id="remix-ai-run-model"
-                title={isAutoModelId(selectedModel?.id) ? `Auto selected ${runModel} for this answer` : `${selectedModel?.displayName} was unavailable — ${runModel} answered instead`}
+                title={isAutoModelId(selectedModel?.id) || selectedModel?.id === FREE_ROUTER_MODEL_ID ? `Auto selected ${runModel} for this answer` : `${selectedModel?.displayName} was unavailable — ${runModel} answered instead`}
               >
                 <img
                   src={themeTracker?.name.toLowerCase() === 'dark' ? assistantAvatar : assitantAvatarLight}
@@ -3677,7 +3723,7 @@ export const RemixUiRemixAiAssistant = React.forwardRef<
           modelDegradedDetail={selectedModelDegradedDetail}
           isAuthenticated={isAuthenticated}
           onSignIn={handleSignIn}
-          hasAuditorPermission={hasAuditorPermission}
+          hasAuditorPermission={maintenanceMode || hasAuditorPermission}
           hasSkillsPermission={hasSkillsPermission}
           onUpgradeRequired={handleFeatureUpgradeRequired}
           getRequiredPlanName={getRequiredPlanName}

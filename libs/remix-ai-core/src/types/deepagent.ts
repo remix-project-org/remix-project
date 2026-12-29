@@ -40,21 +40,6 @@ export interface IUserApiKeyConfig {
   bedrockBearerToken?: string
 }
 
-export function isUsingOwnKeyForProvider(
-  provider: ModelProvider | string,
-  keys?: IUserApiKeyConfig
-): boolean {
-  if (!keys) return false
-  switch (provider) {
-  case 'bedrock':
-    return !!keys.bedrockBearerToken
-  case 'openrouter':
-    return !!(keys.useOwnKeys && keys.openrouterApiKey)
-  default:
-    return false
-  }
-}
-
 /**
  * DeepAgent configuration interface
  */

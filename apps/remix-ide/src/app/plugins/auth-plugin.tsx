@@ -4,6 +4,7 @@ import { endpointUrls } from '@remix-endpoints-helper'
 import { QueryParams } from '@remix-project/remix-lib'
 import { getAddress } from 'ethers'
 import { SiweMessage } from 'siwe'
+import { withMaintenanceOverride, maintenanceOverrideFromUrl, maintenanceFromConfig, rememberMaintenance, lastKnownMaintenance } from '@remix/remix-ai-core'
 import { appConfigReader, cacheRedirectConfig, parseRedirectConfig, redirectFreshVisitor } from '../utils/freshUserRedirect'
 
 const profile = {
@@ -569,6 +570,21 @@ export class AuthPlugin extends Plugin {
    * No authentication required.
    */
   async getAppConfig(): Promise<AppConfig> {
+    const config = await this.fetchAppConfig()
+    const storage = typeof localStorage !== 'undefined' ? localStorage : undefined
+    // An empty config means the load failed: keep the last answer, so maintenance mode does not fail open.
+    const loaded = Array.isArray(config) ? config.length > 0 : Object.keys(config || {}).length > 0
+    if (loaded) rememberMaintenance(maintenanceFromConfig(config), storage)
+    return withMaintenanceOverride(config, this.maintenanceForced() || (!loaded && lastKnownMaintenance(storage)))
+  }
+
+  /** `?maintenance=true` forces maintenance mode for this tab session; a link can never turn it off. */
+  private maintenanceForced(): boolean {
+    const param = (new QueryParams().get() as Record<string, string>).maintenance
+    return maintenanceOverrideFromUrl(param, typeof sessionStorage !== 'undefined' ? sessionStorage : undefined)
+  }
+
+  private async fetchAppConfig(): Promise<AppConfig> {
     try {
       if (this.cachedAppConfig) {
         this.log('[AuthPlugin] Returning cached app config', this.cachedAppConfig)

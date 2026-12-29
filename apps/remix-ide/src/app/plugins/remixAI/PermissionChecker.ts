@@ -1,5 +1,4 @@
 import { remixAILogger } from '@remix/remix-ai-core'
-import { endpointUrls } from '@remix-endpoints-helper'
 import { Features } from '@remix-api'
 import type { MCPAccessResult } from './types'
 import type { IRemixAIPlugin } from './types'
@@ -9,9 +8,6 @@ import type { IRemixAIPlugin } from './types'
  * snapshot. We do NOT re-fetch /permissions here — that's owned by
  * assistantState and re-routing through it gives us a single source of
  * truth (and cuts a duplicate network call on every auth change).
- *
- * `getModelAccess()` still hits /sso/accounts because that endpoint is
- * separate from /permissions; nothing to consolidate there yet.
  */
 export class PermissionChecker {
   private plugin: IRemixAIPlugin
@@ -38,26 +34,5 @@ export class PermissionChecker {
       remixAILogger.error('[RemixAI Plugin] Failed to read MCP access from assistantState:', error)
       return { hasBasicMcp: false, hasWebSearch: false, isBetaUser: false }
     }
-  }
-
-  async getModelAccess(): Promise<string[]> {
-    try {
-      const token = localStorage.getItem('remix_access_token')
-      const headers = token ? { 'Authorization': `Bearer ${token}` } : {}
-
-      const response = await fetch(`${endpointUrls.sso}/accounts`, {
-        credentials: 'include',
-        headers
-      })
-
-      if (response.ok) {
-        const data = await response.json()
-        return data.allowed_models || []
-      }
-    } catch (err) {
-      remixAILogger.error('Failed to fetch model access:', err)
-    }
-
-    return []
   }
 }

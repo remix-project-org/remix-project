@@ -56,7 +56,6 @@ export type EndpointUrls = {
   learneth: string;
   rss: string;
   langchain: string;
-  langfuse: string
   zkverify: string;
   arkiv: string;
   noir: string;
@@ -108,7 +107,6 @@ const servicePathMap: Record<keyof Omit<EndpointUrls, 'solidityScanWebSocket' | 
   learneth: 'learneth',
   rss: 'endpoints/rss',
   langchain: 'ai/langchain',
-  langfuse: 'ai/langfuse',
   zkverify: 'zkverify',
   arkiv: 'endpoints/arkiv',
   noir: 'noir'

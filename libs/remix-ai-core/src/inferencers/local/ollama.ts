@@ -152,28 +152,6 @@ export function resetOllamaHostOnSettingsChange(): void {
   trackMatomoEvent(fileManager, { category: 'ai', action: 'remixAI', name: 'ollama_reset_on_settings_change' });
 }
 
-export async function pullModel(modelName: string): Promise<void> {
-  const filemanager = Registry.getInstance().get('filemanager').api;
-  // in case the user wants to pull a model from registry
-  trackMatomoEvent(filemanager, { category: 'ai', action: 'remixAI', name: `ollama_pull_model_start:${modelName}` });
-  const host = await discoverOllamaHost();
-  if (!host) {
-    trackMatomoEvent(filemanager, { category: 'ai', action: 'remixAI', name: `ollama_pull_model_failed:${modelName}|no_host` });
-    throw new Error('Ollama is not available');
-  }
-
-  try {
-    const startTime = Date.now();
-    await axios.post(`${host}/api/pull`, { name: modelName });
-    const duration = Date.now() - startTime;
-    trackMatomoEvent(filemanager, { category: 'ai', action: 'remixAI', name: `ollama_pull_model_success:${modelName}|duration:${duration}ms` });
-  } catch (error: unknown) {
-    trackMatomoEvent(filemanager, { category: 'ai', action: 'remixAI', name: `ollama_pull_model_error:${modelName}|${(error as Error)?.message || 'unknown'}` });
-    remixAILogger.error('Error pulling model:', error);
-    throw new Error(`Failed to pull model: ${modelName}`);
-  }
-}
-
 export async function validateModel(modelName: string): Promise<boolean> {
   try {
     const models = await listModels();

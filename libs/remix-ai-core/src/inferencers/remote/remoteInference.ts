@@ -1,4 +1,5 @@
 import { remixAILogger } from '../../helpers/logger'
+import { isMaintenanceMode } from '../../helpers/maintenance'
 import { ICompletions, IGeneration, IParams, AIRequestType, JsonStreamParser } from "../../types/types";
 import { GenerationParams, CompletionParams, InsertionParams } from "../../types/models";
 import { buildChatPrompt } from "../../prompts/promptBuilder";
@@ -61,6 +62,10 @@ async function buildAIErrorFromResponse(response: Response): Promise<Error> {
   err.response = { status: response.status, data: body }
   return err
 }
+
+/** In maintenance mode Remix does not pay for AI: its hosted routes are closed, the user's own OpenRouter key is the only way in. */
+const remoteDisabledError = () =>
+  new Error('An OpenRouter API key is required. Add one under Settings → RemixAI Assistant → Bring Your Own API Keys.')
 
 export class RemoteInferencer implements ICompletions, IGeneration {
   api_url: string
@@ -176,6 +181,7 @@ export class RemoteInferencer implements ICompletions, IGeneration {
   }
 
   async _makeRequest(payload, rType:AIRequestType){
+    if (!this.test_env && isMaintenanceMode()) throw remoteDisabledError()
     this.event.emit("onInference")
     const requestURL = rType === AIRequestType.COMPLETION ? this.completion_url : this.api_url
     const historyPrompt = payload.originalPrompt || payload.prompt
@@ -239,6 +245,7 @@ export class RemoteInferencer implements ICompletions, IGeneration {
   }
 
   async _streamInferenceRequest(payload, rType:AIRequestType){
+    if (!this.test_env && isMaintenanceMode()) throw remoteDisabledError()
     let resultText = ""
     let controller: AbortController | null = null
     const historyPrompt = payload.originalPrompt || payload.prompt

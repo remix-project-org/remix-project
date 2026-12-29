@@ -60,16 +60,6 @@ export interface IMCPToolResult {
   isError?: boolean;
 }
 
-export interface IMCPPrompt {
-  name: string;
-  description?: string;
-  arguments?: Array<{
-    name: string;
-    description?: string;
-    required?: boolean;
-  }>;
-}
-
 export interface IMCPServerCapabilities {
   resources?: {
     subscribe?: boolean;
@@ -82,17 +72,6 @@ export interface IMCPServerCapabilities {
     listChanged?: boolean;
   };
   logging?: Record<string, any>;
-  experimental?: Record<string, any>;
-}
-
-export interface IMCPClientCapabilities {
-  resources?: {
-    subscribe?: boolean;
-  };
-  sampling?: Record<string, any>;
-  roots?: {
-    listChanged?: boolean;
-  };
   experimental?: Record<string, any>;
 }
 
@@ -148,13 +127,6 @@ export interface IResourceScore {
   reasoning: string;
 }
 
-export interface IResourceSelectionResult {
-  selectedResources: IResourceScore[];
-  totalResourcesConsidered: number;
-  strategy: 'priority' | 'semantic' | 'hybrid';
-  intent: IUserIntent;
-}
-
 export interface IEnhancedMCPProviderParams extends IMCPProviderParams {
   enableIntentMatching?: boolean;
   relevanceThreshold?: number;
@@ -162,10 +134,6 @@ export interface IEnhancedMCPProviderParams extends IMCPProviderParams {
   domainWeights?: Record<string, number>;
   enableQueryExpansion?: boolean;
   maxExpansionTerms?: number;
-}
-
-export interface IMCPAwareParams {
-  mcp?: IEnhancedMCPProviderParams;
 }
 
 export interface IToolCallRecord {

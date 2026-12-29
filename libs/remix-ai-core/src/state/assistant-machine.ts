@@ -22,16 +22,7 @@ import type { PermissionsResponse } from '@remix-api'
 import { Features } from '@remix-api'
 import { ANONYMOUS_FALLBACK_MODELS, parseAIModelsFromPermissions, curateOpenRouterBrandedModels, isOpenRouterRouted, type AIModel } from '../types/models'
 import { isInsufficientCreditsError } from './ai-error'
-
-// ─── Public types ───────────────────────────────────────────────────
-
-/** Single AI feature flag entry as it appears under PermissionsResponse.features. */
-export interface AIFeatureFlag {
-  feature_name: string
-  is_enabled: boolean
-  limit_value?: number | null
-  limit_unit?: string | null
-}
+import { isMaintenanceMode } from '../helpers/maintenance'
 
 /**
  * Normalized AI error envelope. Mirrors the upstream ERROR_CODES.md:
@@ -181,11 +172,6 @@ export type AssistantEvent =
 //
 // Single source of truth — the agent file's table is the spec, this is
 // the implementation. New codes land in BOTH places.
-
-const PERMISSION_GATE_FOR_CODE: Record<string, GateReason> = {
-  EMAIL_NOT_VERIFIED: 'email-unverified',
-  // FEATURE_DENIED splits on details.feature — handled imperatively below.
-}
 
 const COOLDOWN_TERMINAL_CODES = new Set(['IP_BLOCKED', 'ABUSE_BLOCKED'])
 const COOLDOWN_RATE_LIMITED_CODES = new Set(['RATE_LIMITED', 'RATE_LIMITED_GLOBAL'])
@@ -634,13 +620,6 @@ export function selectCooldownRemaining(snap: AssistantSnapshot, now: number = D
   return Math.max(0, Math.ceil((snap.cooldownExpiresAt - now) / 1000))
 }
 
-/** When PROVIDER_DENIED arrives, this is the list the picker should switch to. */
-export function selectAllowedProvidersFromError(snap: AssistantSnapshot): string[] | null {
-  if (snap.lastError?.code !== 'PROVIDER_DENIED') return null
-  const d = (snap.lastError.details ?? {}) as Record<string, any>
-  return d.allowedProviders ?? d.allowed_providers ?? null
-}
-
 /**
  * The model catalogue the picker should render.
  *
@@ -664,7 +643,7 @@ export function selectAvailableModels(snap: AssistantSnapshot): AIModel[] {
 }
 
 /** Models the backend refused in the last MODEL_UNAVAILABLE_MS are offered as unavailable, with the backend's message. */
-function markUnavailable(models: AIModel[], unavailable: AssistantSnapshot['unavailableModels'] = {}, now = Date.now()): AIModel[] {
+export function markUnavailable(models: AIModel[], unavailable: AssistantSnapshot['unavailableModels'] = {}, now = Date.now()): AIModel[] {
   return models.map((m) => {
     const hit = unavailable[m.id]
     return hit && now - hit.at < MODEL_UNAVAILABLE_MS ? { ...m, available: false, reason: 'model_unavailable', unavailableMessage: hit.message } : m
@@ -860,7 +839,10 @@ export function selectChatNotice(snap: AssistantSnapshot): ChatNotice | null {
   if (GATE_OWNED_CODES.has(err.code) && snap.gateReason) return null
   if (err.code === 'FEATURE_DENIED' && snap.gateReason === 'feature-required') return null
 
-  switch (isInsufficientCreditsError(err) ? 'INSUFFICIENT_CREDITS' : err.code) {
+  // In maintenance mode every error comes from the user's own OpenRouter account. Its 429 carries a
+  // numeric code, so it arrives without one of ours.
+  const openRouterRateLimited = isMaintenanceMode() && err.status === 429 && !COOLDOWN_RATE_LIMITED_CODES.has(err.code)
+  switch (isInsufficientCreditsError(err) ? 'INSUFFICIENT_CREDITS' : openRouterRateLimited ? 'OPENROUTER_RATE_LIMITED' : err.code) {
   case 'PROVIDER_DENIED': {
     const d = (err.details ?? {}) as Record<string, any>
     const allowed: string[] = d.allowedProviders ?? d.allowed_providers ?? []
@@ -971,6 +953,15 @@ export function selectChatNotice(snap: AssistantSnapshot): ChatNotice | null {
   }
 
   case 'INSUFFICIENT_CREDITS':
+    if (isMaintenanceMode()) {
+      return {
+        severity: 'info',
+        code: '',
+        title: 'Out of OpenRouter credits',
+        message: 'Your OpenRouter account has no credits left for this model. Add credits at openrouter.ai/credits, or pick a model badged Free.',
+        actionable: false
+      }
+    }
     return {
       severity: 'info',
       code: '',
@@ -987,6 +978,14 @@ export function selectChatNotice(snap: AssistantSnapshot): ChatNotice | null {
           args: [{ reason: 'quota-exhausted', initialSection: 'topup' }]
         }
       ]
+    }
+  case 'OPENROUTER_RATE_LIMITED':
+    return {
+      severity: 'warning',
+      code: err.code,
+      title: 'OpenRouter rate limit reached',
+      message: `${err.message ? `${err.message} ` : ''}Free models allow about 20 requests a minute and 50 a day (1000 a day once you have bought 10 credits). Wait a moment, pick another model, or add credits at openrouter.ai/credits.`,
+      actionable: true
     }
   default:
     // Unknown code — surface verbatim so devtools/Sentry / users see it.

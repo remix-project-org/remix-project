@@ -48,7 +48,6 @@ import { z } from 'zod'
 import { buildUserContent, contentToText } from '../../helpers/multimodal'
 import { generateStructured, StructuredOutputOptions } from '../../helpers/structuredOutput'
 import { SecurityCheckSchema, GeneratedProjectSchema, WorkspaceEditSchema } from '../../types/schemas'
-import { getLangfuseCallbackHandler, flushLangfuse } from '../../helpers/langfuse'
 import { setCurrentSessionId } from './helpers/runContext'
 import { RemixChatOpenRouter } from './providers/remixOpenRouter'
 import { buildSubagentConfigs } from './SubagentConfig'
@@ -820,19 +819,8 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
         )
       }
 
-      // Identity for this run: Langfuse traces and the OpenRouter
-      // `session_id` / `user` fields both key off it.
+      // Identity for this run: the OpenRouter `session_id` field keys off it.
       setCurrentSessionId(this.sessionThreadId)
-
-      // Attach Langfuse tracing (no-op when disabled/unconfigured).
-      const langfuseHandler = await getLangfuseCallbackHandler({
-        sessionId: this.sessionThreadId,
-        metadata: {
-          threadId: this.sessionThreadId,
-          provider: this.modelSelection.provider,
-          model: this.modelSelection.modelId
-        }
-      })
 
       const eventStream = this.agent.streamEvents(
         {
@@ -844,8 +832,7 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
             thread_id: this.sessionThreadId
           },
           subgraphs: true,
-          signal: localAbortController.signal,
-          ...(langfuseHandler ? { callbacks: [langfuseHandler]} : {})
+          signal: localAbortController.signal
         }
       )
 
@@ -1068,9 +1055,6 @@ export class DeepAgentInferencer implements ICompletions, IGeneration {
       stopTrackingLock()
       stallTimeout.clear()
       clearQuickDappDocsContext()
-      // Best-effort trace delivery: the SDK drains only a slice of its queue
-      // per tick, so the tail of this run's trace needs an explicit push.
-      void flushLangfuse()
       this.streamEventHandler.stopInactivityTracking()
       const stillCurrent = !this.currentAbortController || thisRunControllers.has(this.currentAbortController)
       // A run that died any other way (timeout, transport abort) used to leave

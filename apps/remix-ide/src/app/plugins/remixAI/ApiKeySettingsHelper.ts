@@ -1,4 +1,4 @@
-import { remixAILogger, IUserApiKeyConfig } from '@remix/remix-ai-core'
+import { remixAILogger, IUserApiKeyConfig, isMaintenanceMode } from '@remix/remix-ai-core'
 
 export interface IPluginWithCalls {
   call(plugin: string, method: string, ...args: any[]): Promise<any>
@@ -60,6 +60,41 @@ export class ApiKeySettingsHelper {
    * Get the complete user API keys configuration
    */
   async getUserApiKeysConfig(): Promise<IUserApiKeyConfig | undefined> {
+    // In maintenance mode Remix does not pay for requests, so any stored key is used as is.
+    return isMaintenanceMode() ? this.getMaintenanceApiKeysConfig() : this.getPlanApiKeysConfig()
+  }
+
+  private async getMaintenanceApiKeysConfig(): Promise<IUserApiKeyConfig | undefined> {
+    try {
+      // Remix no longer pays for requests, so any stored key is used as is:
+      // no plan permission, no opt-in switch.
+      const [
+        openrouterApiKey,
+        bedrockBearerToken
+      ] = await Promise.all([
+        this.getSetting('deepagent-openrouter-api-key'),
+        this.getSetting('deepagent-bedrock-bearer-token')
+      ])
+
+      remixAILogger.log('[ApiKeySettingsHelper] Reading API keys from settings:', {
+        hasOpenrouterKey: !!openrouterApiKey,
+        hasBedrockKey: !!bedrockBearerToken
+      })
+
+      if (!openrouterApiKey && !bedrockBearerToken) return undefined
+
+      return {
+        useOwnKeys: true,
+        openrouterApiKey: String(openrouterApiKey || ''),
+        bedrockBearerToken: String(bedrockBearerToken || '')
+      }
+    } catch (error) {
+      remixAILogger.warn('[ApiKeySettingsHelper] Failed to read user API keys config:', error)
+      return undefined
+    }
+  }
+
+  private async getPlanApiKeysConfig(): Promise<IUserApiKeyConfig | undefined> {
     try {
       // Whether the user may swap the Remix proxy for their own keys on the
       // proxy-backed providers (openrouter).

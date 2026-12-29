@@ -286,10 +286,3 @@ export class DeepAgentMemoryBackend {
     })
   }
 }
-
-/**
- * Factory function to create a DeepAgent memory backend
- */
-export function createDeepAgentMemoryBackend(dbName?: string): DeepAgentMemoryBackend {
-  return new DeepAgentMemoryBackend(dbName)
-}

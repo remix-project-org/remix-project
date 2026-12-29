@@ -29,9 +29,6 @@ export const FRONTIER_MODEL_FAMILIES: FrontierModelFamily[] = [
   { family: 'xAI', markers: ['grok-4', 'grok-3']}
 ]
 
-/** Flat marker list, derived so the families stay the single source of truth. */
-export const FRONTIER_MODEL_MARKERS: string[] = FRONTIER_MODEL_FAMILIES.flatMap(entry => entry.markers)
-
 /** Split an id into comparable word tokens: `claude-opus-4.7:beta` -> claude, opus, 4.7, beta. */
 function tokenize(slug: string): string[] {
   return slug.split(/[^a-z0-9.]+/).filter(token => token.length > 0)

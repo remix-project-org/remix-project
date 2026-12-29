@@ -2,7 +2,7 @@
  * Types and interfaces for Remix Web3 MCP Server
  */
 
-import { IMCPServer, IMCPServerCapabilities, IMCPInitializeResult } from '../../types/mcp';
+import { IMCPServerCapabilities, IMCPInitializeResult } from '../../types/mcp';
 import { ICustomRemixApi } from '@remix-api';
 import { ToolRegistry } from './mcpTools';
 import { ResourceProviderRegistry } from './mcpResources';
@@ -158,20 +158,6 @@ export interface IRemixMCPServer extends EventEmitter {
 }
 
 /**
- * Server event types
- */
-export interface ServerEvents {
-  'state-changed': (newState: ServerState, oldState: ServerState) => void;
-  'tool-executed': (execution: ToolExecutionStatus) => void;
-  'resource-accessed': (uri: string, user: string) => void;
-  'permission-denied': (operation: string, user: string, reason: string) => void;
-  'error': (error: Error, context?: any) => void;
-  'audit-log': (entry: AuditLogEntry) => void;
-  'cache-cleared': () => void;
-  'resources-refreshed': (count: number) => void;
-}
-
-/**
  * MCP message types
  */
 export interface MCPMessage {
@@ -205,11 +191,4 @@ export enum MCPErrorCode {
   RESOURCE_NOT_FOUND = -32003,
   VALIDATION_ERROR = -32004,
   TIMEOUT_ERROR = -32005
-}
-
-/**
- * Server factory interface
- */
-export interface RemixMCPServerFactory {
-  create(config: RemixMCPServerConfig, plugin: Plugin): IRemixMCPServer;
 }

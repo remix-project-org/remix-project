@@ -8,8 +8,6 @@ export interface IRemixAI {
     activated(): Promise<void>,
     onInference():void,
     onInferenceDone():void,
-    /** Why inline completion is refused, or null once it works again. */
-    completionStatusChanged(reason: 'auth-required' | 'insufficient-credits' | 'email-unverified' | 'feature-required' | null): void,
   } & StatusEvents,
   methods: {
     code_completion(prompt: string, context: string, params?): Promise<string | null>
@@ -24,6 +22,5 @@ export interface IRemixAI {
     initialize(remoteModel?:IRemoteModel, useRemote?:boolean): Promise<void>,
     vulnerability_check(prompt: string, params?): Promise<string | null>,
     cancelRequest(): Promise<void>,
-    getCompletionStatus(): 'auth-required' | 'insufficient-credits' | 'email-unverified' | 'feature-required' | null,
   }
 }
